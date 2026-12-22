@@ -36,6 +36,7 @@ button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outlin
 .eyebrow{font-family:var(--cond);font-weight:700;font-size:15px;letter-spacing:3px;color:var(--muted);text-transform:uppercase}
 .eyebrow.acc{color:var(--mc)}
 .h1{font-family:var(--cond);font-weight:800;font-size:44px;line-height:.95;text-transform:uppercase}
+.eyebrow + .h1{margin-top:6px}
 .h2{font-family:var(--cond);font-weight:800;font-size:20px;letter-spacing:1px;text-transform:uppercase}
 .muted{color:var(--muted)}.small{font-size:13px}
 .card{background:var(--card);border-radius:var(--r);padding:14px 16px}
@@ -95,7 +96,17 @@ button:focus-visible,select:focus-visible{outline:2px solid var(--accent);outlin
 .timer button{height:48px;padding:0 14px;border-radius:12px;background:#2A3150;font-weight:600}
 .timer.over{border-color:var(--warn)}.timer.over .t{color:var(--warn)}
 .stepper{background:var(--card2);align-items:center;min-height:46px}.seg.stepper button{min-width:44px;height:40px;font-size:22px;color:var(--text)}
-.chip{min-height:34px;padding:0 10px;border-radius:9px;background:var(--card2);font-family:var(--cond);font-weight:700;font-size:16px}
+.setgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(66px,1fr));gap:6px;margin-top:8px}
+.chip{min-height:50px;border-radius:10px;background:var(--card2);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px}
+.chip b{font-family:var(--cond);font-weight:800;font-size:20px;line-height:1}
+.chip span{font-size:12px;font-weight:600;color:var(--muted)}
+.cols2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px 8px;align-items:end}
+.cols2 .lbl{display:block;font-size:12px;font-weight:600;color:var(--muted);margin-bottom:4px}
+.cols2 .stepper{white-space:nowrap;width:100%;justify-content:space-between}
+.jump{width:100%;text-align:left;display:flex;align-items:center;gap:12px;min-height:60px;padding:8px 14px;border-radius:14px;background:var(--card);border:2px solid transparent}
+.jump.cur{border-color:var(--mc)}
+.jump .cnt{font-family:var(--cond);font-weight:800;font-size:18px;min-width:38px;height:32px;border-radius:8px;background:var(--card3);display:flex;align-items:center;justify-content:center}
+.jump.ok .cnt{background:var(--mc);color:var(--accent-ink)}
 .fold{width:100%;display:flex;justify-content:space-between;align-items:center;gap:10px;text-align:left}
 .fold svg{transition:transform .2s}.fold[aria-expanded="true"] svg{transform:rotate(180deg)}
 /* kalender */
@@ -123,7 +134,7 @@ select.pick{width:100%;height:52px;border-radius:14px;background:var(--card);bor
 .seg{display:flex;gap:4px;background:var(--bg);border-radius:10px;padding:3px}
 .seg button{height:36px;padding:0 10px;border-radius:8px;color:var(--muted);font-size:14px}
 .seg button.on{background:var(--card3);color:var(--text)}
-.toast{position:fixed;left:50%;top:calc(var(--st) + 12px);transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;z-index:20;max-width:90vw}
+.toast{position:fixed;left:50%;top:calc(var(--st) + 12px);transform:translateX(-50%);background:var(--text);color:var(--bg);padding:10px 16px;border-radius:12px;font-weight:600;z-index:20;width:max-content;max-width:90vw}
 .diag{font-family:ui-monospace,monospace;font-size:12px;line-height:1.6;color:var(--muted);word-break:break-word}
 /* ============ ANIMATIES: alleen als iOS "Beperk beweging" uit staat ============ */
 @media (prefers-reduced-motion:no-preference){
@@ -522,7 +533,7 @@ var EXTRA_DEFAULTS = {
 var PLAN = DEFAULT_PLAN;
 var REP_OPTIONS = ['4-8','6-10','8-12','10-12','12-15','15-20','20','max'];
 var ELBOW_TIP = 'Ellebogen: 3 seconden naar beneden, onderaan niet volledig strekken, geen swing.';
-var VERSION = '2.3.0';
+var VERSION = '2.4.0';
 
 /* ============ OPSLAG: één state-object, één migrate() voor laden en import ============ */
 var STORE_KEY = 'workout_v2';
@@ -619,6 +630,7 @@ var ICON = {
   back:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>',
   check:'<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12.5l4.5 4.5L19 7.5"/></svg>',
   swap:'<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 4L3 8l4 4M3 8h13M17 20l4-4-4-4M21 16H8"/></svg>',
+  list:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg>',
   today:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6.5 6.5v11M17.5 6.5v11M3 9.5v5M21 9.5v5M6.5 12h11"/></svg>',
   history:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="5" width="17" height="15" rx="3"/><path d="M3.5 10h17M8 3v4M16 3v4"/></svg>',
   progress:'<svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V5M4 19h16M8 15l4-4 3 3 5-6"/></svg>',
@@ -668,7 +680,7 @@ function firstOpenEx(d, from){
 
 /* ============ UI-STATE (niet bewaard) ============ */
 var ui = { view: 'tabs', tab: 'today', pickDay: Rules.nextDayIndex(S.sessions, PLAN.length), draftReps: null, touched: false,
-           openSession: null, calMonth: 0, edit: null, fold: { focus: true, detail: true }, planDay: 0, progEx: null, progMetric: 'e1rm', summary: null, flash: {} };
+           openSession: null, calMonth: 0, edit: null, fold: { focus: true, detail: false }, planDay: 0, progEx: null, progMetric: 'e1rm', summary: null, flash: {} };
 if (S.active) ui.view = 'workout';
 function resetDraft(){ ui.draftReps = null; ui.touched = false; }
 function ensureDraft(){
@@ -734,6 +746,8 @@ var actions = {
     S.active.exIdx = (S.active.exIdx + (+dir) + n) % n; S.active.browsed = true;
     resetDraft(); store.save(); render();
   },
+  jumpOpen: function(){ ui.view = 'jump'; render(); window.scrollTo(0, 0); },
+  jump: function(i){ S.active.exIdx = +i; S.active.browsed = true; resetDraft(); store.save(); ui.view = 'workout'; render(); window.scrollTo(0, 0); },
   more: function(){ ui.view = 'more'; render(); },
   addSet: function(){
     var ex = curEx(); S.active.extra[ex.slot] = (S.active.extra[ex.slot] || 0) + 1;
@@ -977,6 +991,7 @@ function render(){
   if (ui.view === 'workout' && S.active) html = viewWorkout();
   else if (ui.view === 'swap' && S.active) html = viewSwap();
   else if (ui.view === 'more' && S.active) html = viewMore();
+  else if (ui.view === 'jump' && S.active) html = viewJump();
   else if (ui.view === 'addEx' && S.active) html = viewAddEx();
   else if (ui.view === 'editSet' && ui.edit && S.sessions[ui.edit.si]) html = viewEditSet();
   else if (ui.view === 'plan') html = viewPlan();
@@ -986,7 +1001,7 @@ function render(){
   else { ui.view = 'tabs'; html = ui.tab === 'history' ? viewHistory() : ui.tab === 'progress' ? viewProgress() : ui.tab === 'settings' ? viewSettings() : viewToday(); }
   el.innerHTML = html;
   animateIn(el);
-  el.style.setProperty('--mc', /^(workout|swap|more|addEx)$/.test(ui.view) && S.active ? muscleVar(curEx().muscle) : 'var(--accent)');
+  el.style.setProperty('--mc', /^(workout|swap|more|addEx|jump)$/.test(ui.view) && S.active ? muscleVar(curEx().muscle) : 'var(--accent)');
   var showNav = ui.view === 'tabs';
   el.classList.toggle('has-nav', showNav);
   nav.hidden = !showNav;
@@ -1012,6 +1027,11 @@ function viewToday(){
   else h += '<button class="btn-big" data-act="start">Start ' + esc(d.name) + '</button>';
   h += '<div class="daypick" role="group" aria-label="Kies dag">' + PLAN.map(function(p, i){ return '<button data-act="pick" data-arg="' + i + '" class="' + (i === ui.pickDay ? 'on' : '') + '" aria-pressed="' + (i === ui.pickDay) + '">' + esc(p.name) + '</button>'; }).join('') + '</div>';
 
+  var total = d.exercises.reduce(function(a, x){ return a + x.sets; }, 0);
+  h += '<section class="card list"><button class="fold" style="min-height:44px" data-act="fold" data-arg="detail" aria-expanded="' + !ui.fold.detail + '"><span><span class="h2">Oefeningen</span> <span class="small muted">' + total + ' sets</span></span>' + ICON.chev + '</button>' + (ui.fold.detail ? '' : d.exercises.map(function(ex){
+    return '<div class="item" style="padding:8px 0"><span class="grow">' + esc(ex.name) + (ex.elbow ? ' <span class="tag">elleboog</span>' : '') + '</span><span class="small muted" style="white-space:nowrap">' + ex.sets + ' × ' + esc(ex.reps) + '</span><span class="num" style="min-width:52px;text-align:right">' + (ex.kg ? fmtKg(ex.kg) + ' kg' : 'lichaam') + '</span></div>';
+  }).join('')) + '</section>';
+
   h += '<section class="card stack" style="gap:10px"><div class="between"><h2 class="h2">Blok ' + blk.block + ' · week ' + blk.week + ' van 6</h2><span class="small muted">week 6 = lichter</span></div>';
   h += '<div class="seg6">'; for (var w = 1; w <= 6; w++) h += '<span class="' + (w < blk.week ? 'past' : w === blk.week ? 'now' : '') + (w === 6 ? ' light' : '') + '"></span>'; h += '</div>';
   if (blk.light) h += '<div class="small" style="color:var(--accent)">Lichte week: één set minder per oefening, geen gewichtsverhoging.</div>';
@@ -1032,9 +1052,6 @@ function viewToday(){
   });
   h += '</section>';
 
-  h += '<section class="card list"><button class="fold" data-act="fold" data-arg="detail" aria-expanded="' + !ui.fold.detail + '"><span><span class="h2">' + esc(d.name) + ' in detail</span><span class="small muted" style="display:block">' + d.exercises.map(function(x){ return x.name; }).slice(0, 3).join(', ') + (d.exercises.length > 3 ? ' …' : '') + '</span></span>' + ICON.chev + '</button>' + (ui.fold.detail ? '' : d.exercises.map(function(ex){
-    return '<div class="item"><div><div>' + esc(ex.name) + (ex.elbow ? ' <span class="tag">elleboog</span>' : '') + '</div><div class="small muted">' + ex.sets + ' × ' + esc(ex.reps) + (ex.ss != null ? ' · superset' : '') + '</div></div><div class="num">' + (ex.kg ? fmtKg(ex.kg) + ' kg' : 'lichaam') + '</div></div>';
-  }).join('')) + '</section>';
   h += '</div>';
   return h;
 }
@@ -1049,10 +1066,11 @@ function viewWorkout(){
   var tired = sug ? null : Rules.fatigue(S.sessions, ex, ex.kg, d.light);
   var mins = Math.floor((Date.now() - S.active.startedAt) / 60000);
   var anyDone = e.sets.some(function(s){ return s && s.done; });
+  var complete = idx === null && Rules.isComplete(S.active, d), nextOpen = idx === null && !complete ? firstOpenEx(d, S.active.exIdx) : null;
   var h = '';
   h += '<div class="topbar"><button class="icon-btn" data-act="home" aria-label="Naar start (workout blijft lopen)">' + ICON.back + '</button><span class="eyebrow">' + esc(d.name) + ' · ' + mins + ' min' + (d.light ? ' · licht' : '') + '</span><button class="icon-btn" data-act="finish" style="padding:0 12px;color:var(--accent);font-weight:600">Klaar</button></div>';
-  h += '<div class="between"><div class="eyebrow acc">' + (ex.muscle ? '● ' + esc(ex.muscle) + ' · ' : '') + 'Oefening ' + (S.active.exIdx + 1) + ' / ' + d.exercises.length + (ex.ss != null ? ' · superset' : '') + '</div>';
-  h += '<button class="icon-btn" data-act="more" aria-label="Extra set, oefening toevoegen of wisselen" style="background:var(--card2)">' + ICON.plus + '</button></div>';
+  h += '<div class="between" style="align-items:center;margin-bottom:6px"><div class="eyebrow acc">' + (ex.muscle ? '● ' + esc(ex.muscle) + ' · ' : '') + (S.active.exIdx + 1) + ' / ' + d.exercises.length + (ex.ss != null ? ' · superset' : '') + '</div>';
+  h += '<div class="row" style="gap:8px"><button class="icon-btn" data-act="jumpOpen" aria-label="Alle oefeningen van deze workout" style="background:var(--card2)">' + ICON.list + '</button><button class="icon-btn" data-act="more" aria-label="Extra set, oefening toevoegen of wisselen" style="background:var(--card2)">' + ICON.plus + '</button></div></div>';
   h += '<h1 class="h1">' + esc(ex.name) + '</h1>';
   h += '<div class="muted small" style="margin-top:4px">' + ex.sets + ' × ' + esc(ex.reps) + ' · rust ' + (ex.ss != null ? '0' : ex.rest) + ' s' + (goal ? ' · zwaarder vanaf ' + goal + ' reps' : '') + (ex.swapped ? ' · gewisseld' : '') + (ex.added ? ' · extra' : '') + '</div>';
   h += '<div class="sets">';
@@ -1071,7 +1089,7 @@ function viewWorkout(){
       h += '<div class="ladder">' + (lo !== null ? '<button data-act="kg" data-arg="' + lo + '" aria-label="Lichter: ' + fmtKg(lo) + ' kg">' + fmtKg(lo) + '</button>' : '') + '<button class="on" aria-pressed="true">' + fmtKg(ex.kg) + ' KG</button>' + (hi !== null ? '<button data-act="kg" data-arg="' + hi + '" aria-label="Zwaarder: ' + fmtKg(hi) + ' kg">' + fmtKg(hi) + '</button>' : '') + '</div>';
     }
   } else {
-    h += '<div class="card stack" style="text-align:center;gap:10px"><div class="h2">Oefening klaar</div><div class="muted small">Ga naar de volgende of rond af.</div><button class="btn" data-act="addSet">+ Extra set</button></div>';
+    h += '<div class="card stack" style="text-align:center;gap:10px"><div class="h2">' + (complete ? 'Alle sets gedaan' : 'Oefening klaar') + '</div><button class="btn" data-act="addSet">+ Extra set</button></div>';
   }
   var wu = Rules.warmup(d, S.active.exIdx);
   if (wu && idx === 0) h += '<div class="tip" style="margin-top:14px"><span><b>Eerst opwarmen:</b> 1 × ' + wu.reps + ' op ' + fmtKg(wu.kg) + ' kg. Telt niet mee.</span></div>';
@@ -1079,6 +1097,8 @@ function viewWorkout(){
   h += '<div class="spacer"></div>';
   h += '<div class="stack" style="margin-top:14px">';
   if (idx !== null) h += '<button class="btn-big" data-act="setDone">Set ' + (idx + 1) + ' klaar</button>';
+  else if (complete) h += '<button class="btn-big" data-act="finish">Workout afronden</button>';
+  else h += '<button class="btn-big" style="font-size:22px;line-height:1.1;padding:8px 16px" data-act="jump" data-arg="' + nextOpen + '">Naar ' + esc(d.exercises[nextOpen].name) + '</button>';
   h += '<div class="row"><button class="btn grow" data-act="ex" data-arg="-1">Vorige</button><button class="btn" data-act="undo">Ongedaan</button><button class="btn grow" data-act="ex" data-arg="1">Volgende</button></div>';
   h += '</div>';
   if (S.active.restEndsAt) h += '<div style="height:84px"></div><div class="timer" id="timer"><div class="grow"><div class="row" style="gap:8px;align-items:baseline"><span class="small muted" id="timerLabel">Rust</span><span class="t" id="timerVal">0:00</span></div><div class="bar"><i id="timerBar" style="width:100%"></i></div></div><button data-act="restAdd">+30</button><button data-act="restSkip">Skip</button></div>';
@@ -1086,13 +1106,20 @@ function viewWorkout(){
 }
 
 function subTop(act, label){ return '<div class="topbar"><button class="icon-btn" data-act="' + act + '" aria-label="Terug">' + ICON.back + '</button><span class="eyebrow">' + esc(label) + '</span><span style="width:44px"></span></div>'; }
+function viewJump(){
+  var d = activeDay();
+  return subTop('swapCancel', d.name) + '<div class="stack" style="gap:8px"><h1 class="h1" style="margin-bottom:6px">Oefeningen</h1>' + d.exercises.map(function(ex, i){
+    var n = Rules.doneSets(activeEntry(ex)).length, ok = n >= ex.sets, cur = i === S.active.exIdx;
+    return '<button class="jump' + (ok ? ' ok' : '') + (cur ? ' cur' : '') + '" style="--mc:' + muscleVar(ex.muscle) + '" data-act="jump" data-arg="' + i + '"' + (cur ? ' aria-current="true"' : '') + '><span class="cnt">' + n + '/' + ex.sets + '</span><span class="grow"><span style="display:block;font-weight:600">' + esc(ex.name) + '</span><span class="small muted">' + esc(ex.reps) + (ex.timed || /been/.test(ex.reps) ? '' : ' reps') + (ex.kg ? ' · ' + fmtKg(ex.kg) + ' kg' : '') + (ex.ss != null ? ' · superset' : '') + '</span></span>' + (ok ? ICON.check : '') + '</button>';
+  }).join('') + '</div>';
+}
 function viewMore(){
   var ex = curEx(), e = activeEntry(ex), anyDone = e.sets.some(function(s){ return s && s.done; });
   var h = subTop('swapCancel', 'Deze workout') + '<h1 class="h1">' + esc(ex.name) + '</h1><div class="stack" style="margin-top:16px">';
   h += '<button class="btn" style="text-align:left;min-height:64px" data-act="addSet"><div style="font-weight:700">+ Extra set</div><div class="small muted">' + ex.sets + ' → ' + (ex.sets + 1) + ' sets, alleen vandaag</div></button>';
   h += '<button class="btn" style="text-align:left;min-height:64px" data-act="addExOpen"><div style="font-weight:700">+ Oefening toevoegen</div><div class="small muted">Komt achteraan deze workout</div></button>';
   h += anyDone ? '<div class="small muted" style="padding:4px 2px">Wisselen kan alleen voor je eerste set van een oefening.</div>'
-               : '<button class="btn" style="text-align:left;min-height:64px" data-act="swapOpen"><div style="font-weight:700">Oefening wisselen</div><div class="small muted">Bv. een ellebooglichter alternatief</div></button>';
+               : '<button class="btn" style="text-align:left;min-height:64px" data-act="swapOpen"><div style="font-weight:700">Oefening wisselen</div><div class="small muted">' + (ex.elbow ? 'Bv. een alternatief dat je ellebogen spaart' : 'Kies een alternatief voor vandaag') + '</div></button>';
   return h + '</div>';
 }
 function exPicker(act, exclude){
@@ -1139,11 +1166,12 @@ function viewPlanDay(){
     var info = EX[x.id] || {};
     h += '<section class="card stack" style="gap:10px"><div class="between" style="align-items:center"><div><div style="font-weight:700">' + esc(info.name || x.id) + '</div><div class="small" style="color:' + muscleVar(info.muscle) + '">' + esc(info.muscle || '') + (x.ss ? ' · superset met ' + esc(exName(x.ss)) : '') + '</div></div>';
     h += '<div class="row" style="gap:4px"><button class="icon-btn" data-act="planMove" data-arg="' + i + '" data-arg2="-1" aria-label="Omhoog"' + (i === 0 ? ' disabled style="opacity:.3"' : '') + '>' + ICON.up + '</button><button class="icon-btn" data-act="planMove" data-arg="' + i + '" data-arg2="1" aria-label="Omlaag" style="transform:scaleY(-1);' + (i === d.exercises.length - 1 ? 'opacity:.3' : '') + '"' + (i === d.exercises.length - 1 ? ' disabled' : '') + '>' + ICON.up + '</button></div></div>';
-    h += '<div class="row" style="gap:6px;flex-wrap:wrap">';
-    h += '<div class="seg stepper"><button data-act="planSets" data-arg="' + i + '" data-arg2="-1" aria-label="Set minder">−</button><span class="num" style="padding:0 8px;align-self:center;font-size:17px">' + x.sets + ' sets</span><button data-act="planSets" data-arg="' + i + '" data-arg2="1" aria-label="Set meer">+</button></div>';
-    h += '<button class="seg stepper" style="padding:0 14px" data-act="planReps" data-arg="' + i + '" aria-label="Reps wijzigen"><span class="num" style="align-self:center;font-size:17px">' + esc(x.reps) + ' reps</span></button>';
-    h += '<div class="seg stepper"><button data-act="planRest" data-arg="' + i + '" data-arg2="-15" aria-label="Minder rust">−</button><span class="num" style="padding:0 8px;align-self:center;font-size:17px">' + x.rest + ' s</span><button data-act="planRest" data-arg="' + i + '" data-arg2="15" aria-label="Meer rust">+</button></div>';
-    h += '</div><button class="btn-danger" style="min-height:44px;align-self:flex-start;font-weight:600;font-size:14px;padding:0 2px" data-act="planRemove" data-arg="' + i + '">Uit ' + esc(d.name) + ' halen</button></section>';
+    var stepper = function(label, act, value, by, less, more){
+      return '<div><span class="lbl">' + label + '</span><div class="seg stepper"><button data-act="' + act + '" data-arg="' + i + '" data-arg2="-' + by + '" aria-label="' + less + '">−</button><span class="num" style="align-self:center;font-size:18px">' + value + '</span><button data-act="' + act + '" data-arg="' + i + '" data-arg2="' + by + '" aria-label="' + more + '">+</button></div></div>';
+    };
+    h += '<div class="cols2">' + stepper('Sets', 'planSets', x.sets, 1, 'Set minder', 'Set meer') + stepper('Rust', 'planRest', x.rest + ' s', 15, 'Minder rust', 'Meer rust');
+    h += '<div><span class="lbl">Reps · tik om te wisselen</span><button class="seg stepper" style="justify-content:center" data-act="planReps" data-arg="' + i + '" aria-label="Reps wijzigen, nu ' + esc(x.reps) + '"><span class="num" style="align-self:center;font-size:18px">' + esc(x.reps) + '</span></button></div>';
+    h += '<button class="btn-danger" style="min-height:46px;font-weight:600;font-size:14px" data-act="planRemove" data-arg="' + i + '">Verwijderen</button></div></section>';
   });
   h += '<button class="btn-big" data-act="planAddOpen">+ Oefening toevoegen</button>';
   return h + '</div>';
@@ -1160,7 +1188,7 @@ function viewSwap(){
   h += '<h1 class="h1">' + esc(ex.name) + '</h1><div class="muted small" style="margin:6px 0 14px">Geldt alleen voor deze workout. Je historiek blijft per oefening bewaard.</div>';
   h += '<div class="stack">' + opts.map(function(id){
     var info = EX[id] || {}, cur = id === ex.id;
-    return '<button class="btn" style="text-align:left;min-height:64px;' + (cur ? 'border:2px solid var(--accent)' : '') + '" data-act="swapTo" data-arg="' + esc(id) + '"><div class="between"><span>' + esc(info.name || id) + (id === ex.origId ? ' <span class="small muted">(schema)</span>' : '') + '</span>' + (info.elbow ? '<span class="tag">elleboog</span>' : '<span class="tag" style="background:#17302A;color:#3DD68C">ellebooglicht</span>') + '</div></button>';
+    return '<button class="btn" style="text-align:left;min-height:64px;' + (cur ? 'border:2px solid var(--accent)' : '') + '" data-act="swapTo" data-arg="' + esc(id) + '"><div class="between"><span>' + esc(info.name || id) + (id === ex.origId ? ' <span class="small muted">(schema)</span>' : '') + '</span>' + (info.elbow ? '<span class="tag">elleboog</span>' : (EX[ex.origId] || {}).elbow ? '<span class="tag" style="background:#17302A;color:#3DD68C">spaart ellebogen</span>' : '') + '</div></button>';
   }).join('') + '</div>';
   return h;
 }
@@ -1170,9 +1198,9 @@ function viewDone(){
   var h = '<div class="stack">';
   h += '<div><div class="eyebrow">' + esc(s.day) + ' · ' + s.mins + ' min</div><h1 class="h1">Klaar. ' + s.sets + ' / ' + s.planned + ' sets</h1>';
   h += '<div class="muted small" style="margin-top:6px">Week ' + s.streak.thisWeek + '/5 binnen · reeks: ' + s.streak.streak + ' ' + (s.streak.streak === 1 ? 'week' : 'weken') + '</div></div>';
-  h += '<div class="row">';
-  h += '<div class="card grow"><div class="big-num" style="color:var(--accent)"' + (s.repsDiff === null ? '>–' : ' data-count="' + s.repsDiff + '" data-sign="1">' + (s.repsDiff > 0 ? '+' : '') + s.repsDiff) + '</div><div class="small muted">reps t.o.v. vorige keer (zelfde sets)</div></div>';
-  h += '<div class="card grow"><div class="big-num" style="color:var(--accent)" data-count="' + s.better.length + '">' + s.better.length + '</div><div class="small muted">oefeningen beter</div></div>';
+  h += '<div class="row" style="align-items:stretch">';
+  h += '<div class="card grow"><div class="big-num" style="color:var(--accent)"' + (s.repsDiff === null ? '>–' : ' data-count="' + s.repsDiff + '" data-sign="1">' + (s.repsDiff > 0 ? '+' : '') + s.repsDiff) + '</div><div class="small muted">reps verschil</div></div>';
+  h += '<div class="card grow"><div class="big-num" style="color:var(--accent)" data-count="' + s.better.length + '">' + s.better.length + '</div><div class="small muted">beter</div></div>';
   h += '<div class="card grow"><div class="big-num" data-count="' + s.worse + '">' + s.worse + '</div><div class="small muted">achteruit</div></div></div>';
   if (s.prs.length) h += '<section class="card"><h2 class="h2" style="color:var(--info);margin-bottom:6px">Nieuw record</h2>' + s.prs.map(function(p){ return '<div class="between" style="padding:4px 0"><span>' + esc(p.name) + '</span><span class="num">' + fmtKg(p.kg) + ' kg</span></div>'; }).join('') + '</section>';
   if (s.better.length) h += '<section class="card list"><h2 class="h2" style="margin-bottom:4px">Wat beter ging</h2>' + s.better.map(function(b){
@@ -1241,8 +1269,11 @@ function viewHistory(){
     h += '<div class="small muted" style="margin-top:2px">' + sets + (sets === 1 ? ' set · ' : ' sets · ') + mins + ' min' + (s.light ? ' · lichte week' : '') + (s.prs && s.prs.length ? ' · <span class="tag pr">' + s.prs.length + ' record' + (s.prs.length > 1 ? 's' : '') + '</span>' : '') + '</div></button>';
     if (open) {
       h += '<div class="list" style="margin-top:8px">' + s.exercises.map(function(e, ei){
-        return '<div class="item" style="flex-wrap:wrap"><span>' + esc(e.name) + '</span><span style="display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end">' + e.sets.map(function(x, k){ return '<button class="chip" data-act="editSet" data-arg="' + i + '" data-arg2="' + ei + ':' + k + '" aria-label="Set ' + (k + 1) + ' aanpassen">' + x.reps + (unit(e.id) === 's' ? ' s' : '') + (x.kg ? '×' + fmtKg(x.kg) : '') + '</button>'; }).join('') + '</span></div>';
-      }).join('') + '</div><div class="small muted" style="margin-top:6px">Tik op een set om hem aan te passen.</div><button class="btn btn-danger" style="width:100%;margin-top:10px" data-act="deleteSession" data-arg="' + i + '">Sessie verwijderen</button>';
+        return '<div style="padding:12px 0"><div>' + esc(e.name) + '</div><div class="setgrid">' + e.sets.map(function(x, k){
+          var u = unit(e.id) === 's' ? 'sec' : 'reps', sub = x.kg ? '× ' + fmtKg(x.kg) + ' kg' : u;
+          return '<button class="chip" data-act="editSet" data-arg="' + i + '" data-arg2="' + ei + ':' + k + '" aria-label="Set ' + (k + 1) + ': ' + x.reps + ' ' + u + (x.kg ? ' op ' + fmtKg(x.kg) + ' kg' : '') + ', aanpassen"><b>' + x.reps + '</b><span>' + sub + '</span></button>';
+        }).join('') + '</div></div>';
+      }).join('') + '</div><div class="small muted" style="margin-top:6px">Reps × gewicht. Tik op een set om hem aan te passen.</div><button class="btn btn-danger" style="width:100%;margin-top:10px" data-act="deleteSession" data-arg="' + i + '">Sessie verwijderen</button>';
     }
     h += '</section>';
   }

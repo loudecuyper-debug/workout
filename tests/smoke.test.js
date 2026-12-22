@@ -283,7 +283,7 @@ test('extra set en extra oefening tijdens een workout', () => {
   a.click('[data-act="addExOpen"]');
   a.click('[data-act="addEx"][data-arg="arnold-press"]');
   assert.strictEqual(a.$('.h1').textContent, 'Arnold Press');
-  assert.match(a.text(), /Oefening 7 \/ 7/);
+  assert.match(a.text(), /7 \/ 7/);
   a.click('[data-act="setDone"]');
   const st = a.state().active;
   assert.deepStrictEqual([...st.added], ['arnold-press']);
@@ -342,10 +342,11 @@ test('vermoeidheid: twee keer op rij minder reps geeft voorstel om lichter te ga
   assert.strictEqual(a.state().kg['chest-press'], 9.5);
 });
 
-test('Vandaag: focus en details standaard ingeklapt', () => {
+test('Vandaag: focus ingeklapt, oefeningen meteen zichtbaar boven de weekcijfers', () => {
   const a = boot();
   assert.match(a.text(), /van 3 gehaald/);
   assert.strictEqual(a.$('.goal'), null);
+  assert.ok(a.text().indexOf('Tricep Kickback') > 0 && a.text().indexOf('Tricep Kickback') < a.text().indexOf('Blok 1'));
   a.click('[data-act="fold"][data-arg="focus"]');
   assert.strictEqual(a.w.document.querySelectorAll('.goal').length, 3);
 });
@@ -509,4 +510,53 @@ test('schema v2.3: minder elleboogsets, reverse fly telt bij schouders', () => {
   const a = boot(), P = a.w.eval('DEFAULT_PLAN'), EX = a.w.eval('EX'), n = {}; let elbow = 0;
   P.forEach((d) => d.exercises.forEach((x) => { const m = EX[x.id].muscle; n[m] = (n[m] || 0) + x.sets; if (EX[x.id].elbow) elbow += x.sets; }));
   assert.deepStrictEqual([n.Borst, n.Rug, n.Schouders, n.Armen, elbow], [20, 17, 20, 16, 16]);
+});
+
+/* ---- v2.4: UI ---- */
+test('na de laatste set staat er een grote afrondknop', () => {
+  const a = boot(); go(a, 2, 0);
+  for (let i = 0; i < 11; i++) a.click('[data-act="setDone"]');
+  assert.strictEqual(a.$('.btn-big[data-act="finish"]'), null, 'nog één set te gaan');
+  a.click('[data-act="setDone"]');
+  assert.strictEqual(a.$('.btn-big').textContent, 'Workout afronden');
+  a.click('.btn-big');
+  assert.match(a.text(), /Klaar\. 12 \/ 12 sets/);
+  assert.deepStrictEqual(a.errors, []);
+});
+
+test('oefening af maar workout niet: grote knop gaat naar de volgende open oefening', () => {
+  const a = boot(); go(a, 2, 0);
+  for (let i = 0; i < 3; i++) a.click('[data-act="setDone"]');
+  a.click('[data-act="ex"][data-arg="-1"]');
+  assert.match(a.$('.btn-big').textContent, /^Naar Bulgaarse/);
+  a.click('.btn-big');
+  assert.strictEqual(a.$('.h1').textContent, 'Bulgaarse Split Squat');
+});
+
+test('oefeningenlijst toont voortgang en springt', () => {
+  const a = boot(); go(a, 0, 0);
+  a.click('[data-act="setDone"]');
+  a.click('[data-act="jumpOpen"]');
+  assert.strictEqual(a.w.document.querySelectorAll('.jump').length, 6);
+  assert.match(a.$('.jump.cur').textContent, /^1\/4Chest Press/);
+  a.click('[data-act="jump"][data-arg="4"]');
+  assert.strictEqual(a.$('.h1').textContent, 'Lateral Raise');
+  assert.deepStrictEqual(a.errors, []);
+});
+
+test('ellebooglabel bij wisselen alleen waar het iets zegt', () => {
+  const a = boot(); go(a, 0, 0);
+  a.click('[data-act="more"]'); a.click('[data-act="swapOpen"]');
+  assert.doesNotMatch(a.text(), /ellebo/);
+  const b = boot(); go(b, 0, 5);
+  b.click('[data-act="more"]'); b.click('[data-act="swapOpen"]');
+  assert.match(b.text(), /Close-Grip Floor Press.*spaart ellebogen/);
+});
+
+test('sets in Geschiedenis tonen reps en eenheid', () => {
+  const s = W2();
+  s.sessions = [sessAt(1, [{ id: 'chest-press', name: 'Chest Press', sets: [{ reps: 10, kg: 12, done: true }] }, { id: 'plank', name: 'Plank', sets: [{ reps: 45, kg: 0, done: true }] }])];
+  const a = boot(s);
+  a.click('[data-act="tab"][data-arg="history"]'); a.click('[data-act="toggleSession"][data-arg="0"]');
+  assert.deepStrictEqual([...a.w.document.querySelectorAll('.chip')].map((c) => c.textContent), ['10× 12 kg', '45sec']);
 });
