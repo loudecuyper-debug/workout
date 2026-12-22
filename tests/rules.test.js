@@ -20,7 +20,7 @@ test('parseRange', () => {
   assert.deepStrictEqual({ ...R.parseRange('20') }, { min: 20, max: 20 });
   assert.strictEqual(R.parseRange('max'), null);
   assert.strictEqual(R.parseRange('45-60s'), null);
-  assert.strictEqual(R.parseRange('8/been'), null);
+  assert.deepStrictEqual({ ...R.parseRange('8-12/been') }, { min: 8, max: 12 });
 });
 
 test('ladder stappen', () => {
@@ -37,25 +37,27 @@ test('rotatie volgt laatste sessie, niet de weekdag', () => {
   assert.strictEqual(R.nextDayIndex([sess(4, [])], 5), 0);
 });
 
-test('suggestie: top van range op alle sets', () => {
+test('suggestie: genoeg reps voor de volgende stap op alle sets', () => {
   const e = ex({});
   assert.strictEqual(R.suggestion([], e, 9.5), null);
   const notYet = [sess(0, [entry('x', [[12, 9.5], [12, 9.5], [11, 9.5]])])];
   assert.strictEqual(R.suggestion(notYet, e, 9.5), null);
-  const ready = [sess(0, [entry('x', [[12, 9.5], [12, 9.5], [12, 9.5]])])];
+  const top = [sess(0, [entry('x', [[12, 9.5], [12, 9.5], [12, 9.5]])])];
+  assert.strictEqual(R.suggestion(top, e, 9.5), null, 'top van de range is te weinig voor +26%');
+  const ready = [sess(0, [entry('x', [[20, 9.5], [20, 9.5], [20, 9.5]])])];
   assert.strictEqual(R.suggestion(ready, e, 9.5).to, 12);
-  const otherKg = [sess(0, [entry('x', [[12, 7], [12, 7], [12, 7]])])];
+  const otherKg = [sess(0, [entry('x', [[20, 7], [20, 7], [20, 7]])])];
   assert.strictEqual(R.suggestion(otherKg, e, 9.5), null, 'sets op ander gewicht tellen niet');
-  const tooFew = [sess(0, [entry('x', [[12, 9.5], [12, 9.5]])])];
+  const tooFew = [sess(0, [entry('x', [[20, 9.5], [20, 9.5]])])];
   assert.strictEqual(R.suggestion(tooFew, e, 9.5), null, 'niet alle geplande sets gedaan');
 });
 
 test('suggestie: elleboog-oefening vraagt twee sessies op rij', () => {
   const e = ex({ elbow: true });
-  const top = entry('x', [[12, 9.5], [12, 9.5], [12, 9.5]]);
+  const top = entry('x', [[20, 9.5], [20, 9.5], [20, 9.5]]);
   assert.strictEqual(R.suggestion([sess(0, [top])], e, 9.5), null);
   assert.strictEqual(R.suggestion([sess(0, [top]), sess(1, [top])], e, 9.5).to, 12);
-  const miss = entry('x', [[12, 9.5], [10, 9.5], [12, 9.5]]);
+  const miss = entry('x', [[20, 9.5], [18, 9.5], [20, 9.5]]);
   assert.strictEqual(R.suggestion([sess(0, [miss]), sess(1, [top])], e, 9.5), null);
 });
 
@@ -102,12 +104,20 @@ const D = 86400000;
 const at = (t, dayIndex, entries) => ({ dayIndex, startedAt: t - 3600000, endedAt: t, exercises: entries || [] });
 const MON = new Date(2026, 0, 5, 18).getTime(); // maandag
 
-test('blok: week 1 bij start, week 6 is licht, daarna blok 2', () => {
+const weeks = (list) => list.flatMap((n, w) => Array.from({ length: n }, (_, k) => at(MON + (w * 7 + k) * D, 0)));
+
+test('blok: na 5 weken met 3 trainingen één lichte week, daarna blok 2', () => {
   assert.deepStrictEqual({ ...R.blockInfo([], MON) }, { block: 1, week: 1, light: false });
-  const s = [at(MON, 0)];
-  assert.strictEqual(R.blockInfo(s, MON + 5 * 7 * D).week, 6);
-  assert.strictEqual(R.blockInfo(s, MON + 5 * 7 * D).light, true);
+  const s = weeks([3, 3, 4, 3, 5]);
+  assert.deepStrictEqual({ ...R.blockInfo(s, MON + 5 * 7 * D) }, { block: 1, week: 6, light: true });
   assert.deepStrictEqual({ ...R.blockInfo(s, MON + 6 * 7 * D) }, { block: 2, week: 1, light: false });
+});
+
+test('blok: rustige of lege weken schuiven het blok niet op', () => {
+  assert.strictEqual(R.blockInfo(weeks([1]), MON + 5 * 7 * D).light, false, '5 weken niets gedaan');
+  assert.strictEqual(R.blockInfo(weeks([3, 0, 2, 3]), MON + 4 * 7 * D).week, 3);
+  const dst = weeks([3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3]); // loopt over het zomeruur
+  assert.deepStrictEqual({ ...R.blockInfo(dst, MON + 13 * 7 * D) }, { block: 3, week: 2, light: false });
 });
 
 test('lichte week: geen gewichtssuggestie', () => {
@@ -165,7 +175,7 @@ test('6 weken geleden: alleen als er toen iets was en het nu beter is', () => {
 test('reps tot de volgende stap', () => {
   const e = ex({});
   const s = [sess(0, [entry('x', [[12, 9.5], [10, 9.5], [9, 9.5]])])];
-  assert.deepStrictEqual({ ...R.repsToNext(s, e, 9.5) }, { have: 31, need: 36, to: 12 });
+  assert.deepStrictEqual({ ...R.repsToNext(s, e, 9.5) }, { have: 31, need: 60, to: 12, goal: 20 });
   assert.strictEqual(R.repsToNext(s, ex({ reps: 'max' }), 9.5), null);
 });
 
@@ -185,4 +195,49 @@ test('vermoeidheid: alleen bij twee keer op rij achteruit op hetzelfde gewicht',
   assert.strictEqual(R.fatigue([s(9, 12), s(7, 12), s(8, 12)], e, 12), null, 'herstel = geen signaal');
   assert.strictEqual(R.fatigue([s(9, 9.5), s(8, 12), s(7, 12)], e, 12), null, 'te weinig sessies op dit gewicht');
   assert.strictEqual(R.fatigue([s(9, 12), s(8, 12), s(7, 12)], e, 12, true), null, 'niet in de lichte week');
+});
+
+test('reps voor de volgende stap volgen de sprong op de ladder', () => {
+  assert.strictEqual(R.stepReps(12, '6-10'), 14);
+  assert.strictEqual(R.stepReps(14.5, '6-10'), 13);
+  assert.strictEqual(R.stepReps(9.5, '10-12'), 20, 'curls: begrensd op 20');
+  assert.strictEqual(R.stepReps(7, '12-15'), 20);
+  assert.strictEqual(R.stepReps(17, '6-10'), null, 'einde van de ladder');
+  assert.strictEqual(R.stepReps(12, 'max'), null);
+});
+
+test('lichte week telt niet mee: het voorstel blijft staan', () => {
+  const e = ex({ reps: '6-10' });
+  const good = sess(0, [entry('x', [[14, 12], [14, 12], [14, 12]])]);
+  const light = Object.assign(sess(0, [entry('x', [[10, 12], [10, 12]])]), { light: true });
+  assert.strictEqual(R.suggestion([good, light], e, 12).to, 14.5);
+});
+
+test('vorige reps gelden per gewicht', () => {
+  const s = [sess(0, [entry('x', [[8, 14.5]])]), sess(0, [entry('x', [[14, 12]])])];
+  assert.strictEqual(R.lastRepsFor(s, 'x', 0), 14);
+  assert.strictEqual(R.lastRepsFor(s, 'x', 0, 14.5), 8);
+  assert.strictEqual(R.lastRepsFor(s, 'x', 0, 17), null);
+});
+
+test('1RM-reeks zakt niet naar 0 boven 12 reps', () => {
+  const s = [sess(0, [entry('x', [[12, 7]])]), sess(0, [entry('x', [[15, 7]])])];
+  const r = R.series(s, 'x');
+  assert.ok(r[1].e1rm > r[0].e1rm);
+  assert.strictEqual(R.series([sess(0, [entry('x', [[14, 0], [18, 0]])])], 'x')[0].best, 18);
+});
+
+test('vermoeidheid: kleine schommelingen geven geen alarm, andere dagen tellen niet', () => {
+  const e = ex({ reps: '6-10' });
+  const s = (reps, day) => sess(day || 0, [entry('x', reps.map((r) => [r, 12]))]);
+  assert.strictEqual(R.fatigue([s([10, 10, 10]), s([10, 10, 9]), s([10, 9, 9])], e, 12, false, 0), null);
+  const mixed = [s([10, 10, 10]), s([9, 9, 9], 3), s([8, 8, 8])];
+  assert.strictEqual(R.fatigue(mixed, e, 12, false, 0), null, 'maar twee keer op dezelfde dag');
+  assert.strictEqual(R.fatigue([s([10, 10, 10]), s([9, 9, 9]), s([8, 8, 8])], e, 12, false, 0).to, 9.5);
+});
+
+test('oefeningen met je lichaam als last stijgen aan de top van de range', () => {
+  const e = ex({ reps: '8-12/been', bodyload: true });
+  assert.strictEqual(R.stepReps(4.5, e.reps, true), 12);
+  assert.strictEqual(R.suggestion([sess(0, [entry('x', [[12, 4.5], [12, 4.5], [12, 4.5]])])], e, 4.5).to, 7);
 });
