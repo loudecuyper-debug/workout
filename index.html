@@ -166,6 +166,7 @@ select.pick{width:100%;height:52px;border-radius:14px;background:var(--card);bor
 var Rules = (function(){
   var LADDER = [2, 3.25, 4.5, 7, 9.5, 12, 14.5, 17];
   var DAY = 86400000, WEEK = 7 * DAY;
+  var MAX_STEP_REPS = 20; // boven 20 reps wordt de schatting te onnauwkeurig en de set te lang
   var BLOCK_WEEKS = 6, MIN_WEEK = 3, FULL_WEEK = 5, MAX_FREE = 3;
 
   function parseRange(s){
@@ -195,54 +196,70 @@ var Rules = (function(){
     }
     return out;
   }
-  function lastRepsFor(sessions, exId, setIdx){
+  // Met kg erbij tellen alleen sets op dat gewicht: na een stap omhoog begin je opnieuw onderaan de range.
+  function lastRepsFor(sessions, exId, setIdx, kg){
     var es = entriesFor(sessions, exId);
     for (var i = 0; i < es.length; i++) {
       var s = es[i].sets[setIdx];
-      if (s && s.done && s.reps > 0) return s.reps;
+      if (s && s.done && s.reps > 0 && (kg == null || s.kg === kg)) return s.reps;
     }
     return null;
   }
   function doneSets(entry){ return entry ? entry.sets.filter(function(s){ return s && s.done; }) : []; }
-  function hitTop(entry, ex, kg){
-    var r = parseRange(ex.reps);
-    if (!r || !entry) return false;
+  function hitReps(entry, ex, kg, reps){
+    if (!entry) return false;
     var done = doneSets(entry);
     if (done.length < ex.sets) return false;
-    return done.every(function(s){ return s.kg === kg && s.reps >= r.max; });
+    return done.every(function(s){ return s.kg === kg && s.reps >= reps; });
   }
-  // Double progression: eerst reps tot de top van de range op alle sets, dan de volgende stap.
+  function hitTop(entry, ex, kg){ var r = parseRange(ex.reps); return !!r && hitReps(entry, ex, kg, r.max); }
+  // Reps die je op dit gewicht nodig hebt om op de volgende stap de onderkant van je range te halen
+  // (Epley). De ladder springt 17 tot 56%, dus de top van de range alleen is daarvoor te weinig.
+  function stepReps(kg, reps){
+    var r = parseRange(reps), nxt = nextStep(kg);
+    if (!r || nxt === null) return null;
+    var need = Math.ceil(30 * (nxt * (1 + r.min / 30) / kg - 1) - 1e-9);
+    return Math.max(r.max, Math.min(MAX_STEP_REPS, need));
+  }
+  // Lichte weken hebben minder sets en tellen dus niet mee voor stijgen of dalen.
+  function heavy(sessions){ return sessions.filter(function(s){ return !s.light; }); }
+  // Eerst reps opbouwen tot stepReps op alle sets, dan de volgende stap.
   // Elleboog-oefeningen: twee sessies op rij. Niet in de lichte week.
   function suggestion(sessions, ex, kg, deload){
     if (deload || !kg || !parseRange(ex.reps)) return null;
     var nxt = nextStep(kg);
     if (nxt === null) return null;
-    var es = entriesFor(sessions, ex.id);
+    var es = entriesFor(heavy(sessions), ex.id), goal = stepReps(kg, ex.reps);
     var need = ex.elbow ? 2 : 1;
     if (es.length < need) return null;
-    for (var i = 0; i < need; i++) if (!hitTop(es[i], ex, kg)) return null;
-    return { from: kg, to: nxt, reason: ex.elbow ? 'Twee sessies op rij de top van de range gehaald.' : 'Top van de range gehaald op alle sets.' };
+    for (var i = 0; i < need; i++) if (!hitReps(es[i], ex, kg, goal)) return null;
+    return { from: kg, to: nxt, reason: (ex.elbow ? 'Twee sessies op rij ' : '') + goal + (ex.elbow ? ' reps op alle sets.' : ' reps gehaald op alle sets.') };
   }
   // Hoeveel reps nog tot de volgende stap (laatste sessie op dit gewicht).
   function repsToNext(sessions, ex, kg){
     var r = parseRange(ex.reps);
     if (!r || !kg || nextStep(kg) === null) return null;
-    var need = ex.sets * r.max, have = 0;
-    var last = entriesFor(sessions, ex.id)[0];
-    if (last) doneSets(last).forEach(function(s){ if (s.kg === kg) have += Math.min(s.reps, r.max); });
-    return { have: have, need: need, to: nextStep(kg) };
+    var goal = stepReps(kg, ex.reps), need = ex.sets * goal, have = 0;
+    var last = entriesFor(heavy(sessions), ex.id)[0];
+    if (last) doneSets(last).slice(0, ex.sets).forEach(function(s){ if (s.kg === kg) have += Math.min(s.reps, goal); });
+    return { have: have, need: need, to: nextStep(kg), goal: goal };
   }
 
   function restAfter(day, exIdx){
     var ex = day.exercises[exIdx];
-    if (ex.ss) return 0;
+    if (ex.ss != null) return 0;
     return ex.rest || 60;
   }
   function remaining(endsAt, now){ return Math.ceil((endsAt - now) / 1000); }
 
+  // Elk vak van de dag heeft zijn eigen logregel, ook als twee vakken dezelfde oefening hebben.
+  // Zonder slot (workout gestart voor v2.3) valt het terug op de oefening.
+  function findEntry(active, ex){
+    return active.exercises.find(function(x){ return x.slot != null ? x.slot === ex.slot : x.id === ex.id; });
+  }
   function isComplete(active, day){
     return day.exercises.every(function(ex){
-      var e = active.exercises.find(function(x){ return x.id === ex.id; });
+      var e = findEntry(active, ex);
       return e && e.sets.length >= ex.sets && e.sets.slice(0, ex.sets).every(function(s){ return s && s.done; });
     });
   }
@@ -339,13 +356,13 @@ var Rules = (function(){
       compareToPrevious(before, s).forEach(function(c){ if (c.better) better[c.id] = true; });
     });
     return [
-      { key: 'top', label: 'Top van de range op 3 oefeningen', sub: 'dan stijgt het gewicht', have: Object.keys(tops).length, need: 3 },
+      { key: 'top', label: 'Top van de range op 3 oefeningen', sub: 'bouw daarna reps op voor meer gewicht', have: Object.keys(tops).length, need: 3 },
       { key: 'better', label: 'Beter dan vorige keer op 5 oefeningen', sub: 'meer reps of meer gewicht', have: Object.keys(better).length, need: 5 },
       { key: 'full', label: 'Volle week: 5 van 5', sub: 'levert een extra vrije week op', have: week.length, need: 5 }
     ];
   }
 
-  function e1rm(kg, reps){ return (kg > 0 && reps > 0 && reps <= 12) ? kg * (1 + reps / 30) : 0; }
+  function e1rm(kg, reps){ return (kg > 0 && reps > 0) ? kg * (1 + Math.min(reps, 30) / 30) : 0; }
 
   // Reeks per sessie voor de grafiek van één oefening.
   function series(sessions, exId){
@@ -356,9 +373,10 @@ var Rules = (function(){
       var top = topKg(e);
       var rm = doneSets(e).reduce(function(a, x){ return Math.max(a, e1rm(x.kg, x.reps)); }, 0);
       var vol = doneSets(e).reduce(function(a, x){ return a + (x.kg || 0) * (x.reps || 0); }, 0);
+      var most = doneSets(e).reduce(function(a, x){ return Math.max(a, x.reps || 0); }, 0);
       var pr = top > best && best > 0;
       if (top > best) best = top;
-      out.push({ t: s.endedAt, kg: top, e1rm: Math.round(rm * 10) / 10, vol: Math.round(vol), reps: totalReps(e), pr: pr });
+      out.push({ t: s.endedAt, kg: top, e1rm: Math.round(rm * 10) / 10, vol: Math.round(vol), reps: totalReps(e), best: most, pr: pr });
     });
     return out;
   }
@@ -384,7 +402,7 @@ var Rules = (function(){
       if (!then) continue;
       var kNow = topKg(e), kThen = topKg(then);
       if (kNow > kThen || (kNow === kThen && totalReps(e) > totalReps(then)))
-        return { name: e.name, kgThen: kThen, kgNow: kNow, repsThen: totalReps(then), repsNow: totalReps(e) };
+        return { id: e.id, name: e.name, kgThen: kThen, kgNow: kNow, repsThen: totalReps(then), repsNow: totalReps(e) };
     }
     return null;
   }
@@ -393,14 +411,14 @@ var Rules = (function(){
   function fatigue(sessions, ex, kg, deload){
     if (deload || !kg || !parseRange(ex.reps)) return null;
     var lo = prevStep(kg); if (lo === null) return null;
-    var es = entriesFor(sessions, ex.id).slice(0, 3);
+    var es = entriesFor(heavy(sessions), ex.id).slice(0, 3);
     if (es.length < 3 || !es.every(function(e){ return topKg(e) === kg && doneSets(e).length; })) return null;
     var avg = function(e){ return totalReps(e) / doneSets(e).length; };
     if (avg(es[0]) < avg(es[1]) && avg(es[1]) < avg(es[2])) return { from: kg, to: lo, reason: 'Twee sessies op rij minder reps op ' + String(kg).replace('.', ',') + ' kg.' };
     return null;
   }
 
-  return { fatigue: fatigue, LADDER: LADDER, parseRange: parseRange, nextStep: nextStep, prevStep: prevStep, ladderIndex: ladderIndex,
+  return { fatigue: fatigue, stepReps: stepReps, findEntry: findEntry, LADDER: LADDER, parseRange: parseRange, nextStep: nextStep, prevStep: prevStep, ladderIndex: ladderIndex,
            nextDayIndex: nextDayIndex, entriesFor: entriesFor, lastRepsFor: lastRepsFor, suggestion: suggestion,
            repsToNext: repsToNext, restAfter: restAfter, remaining: remaining, isComplete: isComplete, warmup: warmup,
            weekStart: weekStart, blockInfo: blockInfo, streakInfo: streakInfo, muscleSets: muscleSets,
@@ -425,7 +443,7 @@ var EX = {
   'bent-row':      { name:'Bent-Over Row', muscle:'Rug' },
   'sa-row':        { name:'Single-Arm DB Row', muscle:'Rug' },
   'pullover':      { name:'DB Pullover', muscle:'Rug' },
-  'reverse-fly':   { name:'Reverse Fly', muscle:'Rug' },
+  'reverse-fly':   { name:'Reverse Fly', muscle:'Schouders' },
   'bicep-curl':    { name:'Bicep Curl', muscle:'Armen', elbow:true },
   'hammer-curl':   { name:'Hammer Curl', muscle:'Armen', elbow:true },
   'conc-curl':     { name:'Concentration Curl', muscle:'Armen', elbow:true },
@@ -437,7 +455,7 @@ var EX = {
   'calf-raise':    { name:'Calf Raise', muscle:'Benen' },
   'calf-single':   { name:'Calf Raise op één been (trede)', muscle:'Benen' },
   'nordic':        { name:'Nordic Curl (alleen naar beneden)', muscle:'Benen' },
-  'plank':         { name:'Plank', muscle:'Core' },
+  'plank':         { name:'Plank', muscle:'Core', timed:true },
   'dead-bug':      { name:'Dead Bug', muscle:'Core' },
   'russian-twist': { name:'Russian Twist (DB)', muscle:'Core' }
 };
@@ -447,7 +465,7 @@ var ALT = {
   'kickback':['close-press','diamond-pushup'], 'tricep-dip':['close-press','diamond-pushup'], 'diamond-pushup':['close-press'],
   'ohp':['arnold-press','lateral-raise'], 'arnold-press':['ohp','lateral-raise'], 'lateral-raise':['ohp'],
   'chest-press':['incline-press'], 'incline-press':['chest-press'], 'db-flye':['chest-press'],
-  'bent-row':['sa-row'], 'sa-row':['bent-row'], 'pullover':['reverse-fly'], 'reverse-fly':['pullover'],
+  'bent-row':['sa-row'], 'sa-row':['bent-row'], 'pullover':['sa-row'], 'reverse-fly':['lateral-raise'],
   'goblet-squat':['bulgarian','lunge'], 'rdl':['hip-thrust'], 'bulgarian':['lunge','goblet-squat'], 'lunge':['bulgarian'],
   'hip-thrust':['rdl'], 'calf-raise':['calf-single'], 'calf-single':['calf-raise'], 'nordic':['rdl'], 'plank':['dead-bug'], 'dead-bug':['plank'], 'russian-twist':['plank']
 };
@@ -460,8 +478,7 @@ var DEFAULT_PLAN = [
     {id:'db-flye', sets:3, reps:'10-12', kg:9.5, rest:60},
     {id:'ohp', sets:3, reps:'6-10', kg:12, rest:90},
     {id:'lateral-raise', sets:3, reps:'12-15', kg:7, rest:60},
-    {id:'kickback', sets:3, reps:'10-12', kg:7, rest:60},
-    {id:'diamond-pushup', sets:3, reps:'max', kg:0, rest:60}
+    {id:'kickback', sets:3, reps:'10-12', kg:7, rest:60}
   ]},
   { id:'pull-a', name:'Pull A', title:'Rug & Biceps', exercises:[
     {id:'bent-row', sets:4, reps:'6-10', kg:12, rest:90},
@@ -491,16 +508,21 @@ var DEFAULT_PLAN = [
     {id:'reverse-fly', sets:4, reps:'12-15', kg:7, rest:60},
     {id:'pullover', sets:3, reps:'10-12', kg:9.5, rest:60},
     {id:'hammer-curl', sets:4, reps:'10-12', kg:9.5, rest:60},
-    {id:'bicep-curl', sets:3, reps:'10-12', kg:9.5, rest:60},
     {id:'plank', sets:3, reps:'45-60s', kg:0, rest:45},
     {id:'dead-bug', sets:3, reps:'10', kg:0, rest:45},
     {id:'russian-twist', sets:3, reps:'20', kg:7, rest:45}
   ]}
 ];
+// Startwaarden voor oefeningen die niet in het standaardschema staan (wisselen of toevoegen).
+var EXTRA_DEFAULTS = {
+  'diamond-pushup':{ reps:'max', kg:0, rest:60 }, 'conc-curl':{ reps:'10-12', kg:7, rest:60 }, 'close-press':{ reps:'8-12', kg:9.5, rest:90 },
+  'goblet-squat':{ reps:'8-12', kg:12, rest:90 }, 'hip-thrust':{ reps:'8-12', kg:12, rest:90 }, 'lunge':{ reps:'8-12', kg:7, rest:90 },
+  'calf-raise':{ reps:'12-15', kg:9.5, rest:60 }
+};
 var PLAN = DEFAULT_PLAN;
 var REP_OPTIONS = ['4-8','6-10','8-12','10-12','12-15','15-20','20','max'];
 var ELBOW_TIP = 'Ellebogen: 3 seconden naar beneden, onderaan niet volledig strekken, geen swing.';
-var VERSION = '2.2.0';
+var VERSION = '2.3.0';
 
 /* ============ OPSLAG: één state-object, één migrate() voor laden en import ============ */
 var STORE_KEY = 'workout_v2';
@@ -514,12 +536,13 @@ var SCHEMA = 2;
 var memoryFallback = null, storageOk = true;
 function emptyState(){ return { v:SCHEMA, sessions:[], kg:{}, active:null, lastExport:null, plan:null }; }
 // Eigen schema: 5 dagen, elke oefening bestaat en heeft geldige sets/rust.
-function validPlan(p){
-  return Array.isArray(p) && p.length === DEFAULT_PLAN.length && p.every(function(d){
-    return d && Array.isArray(d.exercises) && d.exercises.length > 0 && d.exercises.every(function(x){
-      return x && EX[x.id] && x.sets >= 1 && x.sets <= 10 && typeof x.reps === 'string' && typeof x.kg === 'number' && x.rest >= 0;
-    });
+function validExercises(list){
+  return Array.isArray(list) && list.length > 0 && list.every(function(x){
+    return x && EX[x.id] && x.sets >= 1 && x.sets <= 10 && typeof x.reps === 'string' && typeof x.kg === 'number' && x.rest >= 0;
   });
+}
+function validPlan(p){
+  return Array.isArray(p) && p.length === DEFAULT_PLAN.length && p.every(function(d){ return d && validExercises(d.exercises); });
 }
 function migrate(s){
   if (!s || typeof s !== 'object') return emptyState();
@@ -535,6 +558,8 @@ function migrate(s){
     a.extra = a.extra && typeof a.extra === 'object' ? a.extra : {};
     a.added = Array.isArray(a.added) ? a.added.filter(function(id){ return EX[id]; }) : [];
     if (typeof a.light !== 'boolean') a.light = false;
+    a.log = Array.isArray(a.log) ? a.log : [];
+    if (!validExercises(a.plan)) a.plan = null;
     out.active = a;
   }
   out.lastExport = s.lastExport || null;
@@ -553,7 +578,14 @@ var store = {
   }
 };
 var S = store.load();
-function applyPlan(){ PLAN = S.plan || DEFAULT_PLAN; }
+function applyPlan(){
+  PLAN = S.plan || DEFAULT_PLAN;
+  // Een lopende workout mag nooit naar een dag of oefening wijzen die niet meer bestaat.
+  if (!S.active) return;
+  if (!PLAN[S.active.dayIndex]) { S.active = null; return; }
+  var n = (S.active.plan || PLAN[S.active.dayIndex].exercises).length + S.active.added.length;
+  if (!(S.active.exIdx >= 0 && S.active.exIdx < n)) S.active.exIdx = 0;
+}
 applyPlan();
 
 /* ============ HELPERS ============ */
@@ -562,13 +594,17 @@ function fmtKg(kg){ return String(Math.round(kg * 100) / 100).replace('.', ',');
 function fmtDate(t, opts){ return new Date(t).toLocaleDateString('nl-BE', opts || { weekday:'short', day:'numeric', month:'short' }); }
 function exName(id){ return (EX[id] || {}).name || id; }
 function exInfo(id){
-  // reps/sets voor de regels: neem het eerste plan-slot van deze oefening
-  for (var d = 0; d < PLAN.length; d++) for (var i = 0; i < PLAN[d].exercises.length; i++) {
-    var p = PLAN[d].exercises[i];
-    if (p.id === id) return Object.assign({}, EX[id], p);
-  }
-  return EX[id] ? Object.assign({ sets:3, reps:'10-12' }, EX[id], { id:id }) : null;
+  // reps/sets voor de regels: één norm per oefening, ook als ze op twee dagen staat. De reps van de
+  // eerste dag en het laagste aantal sets, anders telt een goede sessie van 3 sets niet op een dag met 4.
+  if (!EX[id]) return null;
+  var first = null, sets = Infinity;
+  PLAN.forEach(function(d){ d.exercises.forEach(function(p){
+    if (p.id !== id) return;
+    first = first || p; sets = Math.min(sets, p.sets);
+  }); });
+  return first ? Object.assign({}, EX[id], first, { sets: sets }) : Object.assign({ sets:3 }, EX[id], defaultsFor(id));
 }
+function unit(id){ return (EX[id] || {}).timed ? 's' : 'reps'; }
 function kgFor(id, fallback){ return S.kg[id] != null ? S.kg[id] : fallback; }
 var toastTimer = null;
 function toast(msg){
@@ -593,29 +629,31 @@ var ICON = {
 function defaultsFor(id){
   for (var d = 0; d < PLAN.length; d++) for (var i = 0; i < PLAN[d].exercises.length; i++) if (PLAN[d].exercises[i].id === id) return PLAN[d].exercises[i];
   for (d = 0; d < DEFAULT_PLAN.length; d++) for (i = 0; i < DEFAULT_PLAN[d].exercises.length; i++) if (DEFAULT_PLAN[d].exercises[i].id === id) return DEFAULT_PLAN[d].exercises[i];
-  return { id:id, sets:3, reps:'10-12', kg:7, rest:60 };
+  return Object.assign({ id:id, sets:3, reps:'10-12', kg:7, rest:60 }, EXTRA_DEFAULTS[id]);
 }
-function buildDay(dayIndex, swaps, light, extra, added){
+function buildDay(dayIndex, swaps, light, extra, added, exercises){
   var base = PLAN[dayIndex];
-  var plan = base.exercises.concat((added || []).map(function(id){ var d = defaultsFor(id); return { id:id, sets:3, reps:d.reps, kg:d.kg, rest:d.rest, added:true }; }));
+  var plan = (exercises || base.exercises).concat((added || []).map(function(id){ var d = defaultsFor(id); return { id:id, sets:3, reps:d.reps, kg:d.kg, rest:d.rest, added:true }; }));
   var list = plan.map(function(p, slot){
     var id = (swaps && swaps[slot]) || p.id;
-    var info = EX[id] || {};
+    var info = EX[id] || {}, own = id === p.id ? p : defaultsFor(id); // gewisseld: reps en gewicht van de nieuwe oefening
     return { slot: slot, id: id, origId: p.id, name: info.name || id, muscle: info.muscle, elbow: !!info.elbow,
-             sets: (light && !p.added ? Math.max(1, p.sets - 1) : p.sets) + ((extra && extra[slot]) || 0), reps: p.reps, rest: p.rest, added: !!p.added,
-             kg: kgFor(id, id === p.id ? p.kg : kgFor(p.id, p.kg)), ssOrig: p.ss || null, swapped: id !== p.id };
+             sets: (light && !p.added ? Math.max(1, p.sets - 1) : p.sets) + ((extra && extra[slot]) || 0), reps: own.reps, rest: p.rest, added: !!p.added,
+             timed: !!info.timed, kg: kgFor(id, own.kg), ssOrig: p.ss || null, swapped: id !== p.id };
   });
   list.forEach(function(ex){
-    if (!ex.ssOrig) { ex.ss = null; return; }
-    var partner = list.find(function(x){ return x.origId === ex.ssOrig; });
-    ex.ss = partner ? partner.id : null;
+    // ss = vak van de superset-partner (niet de oefening: na wisselen kunnen beide vakken dezelfde hebben)
+    var partner = ex.ssOrig ? list.find(function(x){ return x.origId === ex.ssOrig; }) : null;
+    ex.ss = partner ? partner.slot : null;
   });
   return { index: dayIndex, id: base.id, name: base.name, title: base.title, light: !!light, exercises: list };
 }
-function activeDay(){ return buildDay(S.active.dayIndex, S.active.swaps, S.active.light, S.active.extra, S.active.added); }
+function activeDay(){ return buildDay(S.active.dayIndex, S.active.swaps, S.active.light, S.active.extra, S.active.added, S.active.plan); }
 function activeEntry(ex){
-  var e = S.active.exercises.find(function(x){ return x.id === ex.id; });
-  if (!e) { e = { id:ex.id, name:ex.name, sets:[] }; S.active.exercises.push(e); }
+  var e = Rules.findEntry(S.active, ex);
+  if (!e) { e = { slot:ex.slot, id:ex.id, name:ex.name, sets:[] }; S.active.exercises.push(e); }
+  e.slot = ex.slot;
+  if (e.id !== ex.id && !Rules.doneSets(e).length) { e.id = ex.id; e.name = ex.name; e.sets = []; } // gewisseld
   return e;
 }
 function nextSetIdx(ex, e){ for (var i = 0; i < ex.sets; i++) if (!e.sets[i] || !e.sets[i].done) return i; return null; }
@@ -636,9 +674,9 @@ function resetDraft(){ ui.draftReps = null; ui.touched = false; }
 function ensureDraft(){
   if (ui.draftReps !== null) return;
   var ex = curEx(), e = activeEntry(ex), idx = nextSetIdx(ex, e);
-  var prev = Rules.lastRepsFor(S.sessions, ex.id, idx === null ? 0 : idx);
-  var r = Rules.parseRange(ex.reps);
-  ui.draftReps = prev != null ? prev : (r ? r.min : 10);
+  var prev = Rules.lastRepsFor(S.sessions, ex.id, idx === null ? 0 : idx, ex.kg);
+  var low = /^\d+/.exec(ex.reps); // "6-10" -> 6, "45-60s" -> 45, "8/been" -> 8
+  ui.draftReps = prev != null ? prev : (low ? +low[0] : 10);
 }
 
 /* ============ ACTIES ============ */
@@ -647,26 +685,28 @@ var actions = {
   pick: function(i){ ui.pickDay = +i; render(); },
   start: function(){
     var light = Rules.blockInfo(S.sessions, Date.now()).light;
-    S.active = { dayIndex: ui.pickDay, startedAt: Date.now(), exIdx: 0, exercises: [], restEndsAt: null, restTotal: 0, swaps: {}, extra: {}, added: [], light: light };
+    S.active = { dayIndex: ui.pickDay, startedAt: Date.now(), exIdx: 0, exercises: [], restEndsAt: null, restTotal: 0, swaps: {}, extra: {}, added: [], light: light,
+                 log: [], plan: JSON.parse(JSON.stringify(PLAN[ui.pickDay].exercises)) };
     resetDraft(); store.save(); ui.view = 'workout'; wake.on(); render(); window.scrollTo(0, 0);
   },
-  minus: function(){ ensureDraft(); ui.draftReps = Math.max(0, ui.draftReps - 1); ui.touched = true; ui.flash.rep = 'down'; render(); },
-  plus: function(){ ensureDraft(); ui.draftReps = ui.draftReps + 1; ui.touched = true; ui.flash.rep = 'up'; render(); },
-  kg: function(v){ var ex = curEx(); S.kg[ex.id] = +v; store.save(); render(); },
+  minus: function(){ ensureDraft(); ui.draftReps = Math.max(0, ui.draftReps - step()); ui.touched = true; ui.flash.rep = 'down'; render(); },
+  plus: function(){ ensureDraft(); ui.draftReps = ui.draftReps + step(); ui.touched = true; ui.flash.rep = 'up'; render(); },
+  kg: function(v){ var ex = curEx(); S.kg[ex.id] = +v; if (!ui.touched) resetDraft(); store.save(); render(); },
   setDone: function(){
     var d = activeDay(), ex = d.exercises[S.active.exIdx], e = activeEntry(ex);
     ensureDraft();
     var idx = nextSetIdx(ex, e);
     if (idx === null) return;
+    wake.on(); // na een herstart kan iOS het slot pas na een tik geven
     e.sets[idx] = { reps: ui.draftReps, kg: ex.kg, done: true };
-    ui.flash.set = { id: ex.id, idx: idx };
+    S.active.log.push(ex.slot); S.active.browsed = false;
+    ui.flash.set = { slot: ex.slot, idx: idx };
     var rest = Rules.restAfter(d, S.active.exIdx);
     var lastOfEx = nextSetIdx(ex, e) === null;
-    if (ex.ss) {
-      var pi = d.exercises.findIndex(function(x){ return x.id === ex.ss; });
-      if (pi >= 0) { S.active.exIdx = pi; toast('Superset: meteen door naar ' + d.exercises[pi].name); }
+    if (ex.ss != null) {
+      S.active.exIdx = ex.ss; toast('Superset: meteen door naar ' + d.exercises[ex.ss].name);
     } else {
-      var partnerIdx = d.exercises.findIndex(function(x){ return x.ss === ex.id; });
+      var partnerIdx = d.exercises.findIndex(function(x){ return x.ss === ex.slot; });
       if (partnerIdx >= 0 && nextSetIdx(d.exercises[partnerIdx], activeEntry(d.exercises[partnerIdx])) !== null) S.active.exIdx = partnerIdx;
       else if (lastOfEx) S.active.exIdx = firstOpenEx(d, S.active.exIdx);
     }
@@ -676,13 +716,22 @@ var actions = {
     resetDraft(); store.save(); render();
   },
   undo: function(){
-    var ex = curEx(), e = activeEntry(ex);
+    // Na de laatste set of in een superset sta je al op een andere oefening: neem dan de laatst gelogde set terug.
+    // Blader je zelf naar een oefening met sets, dan gaat het over die oefening.
+    var a = S.active, d = activeDay(), slot = a.exIdx;
+    var here = Rules.doneSets(activeEntry(d.exercises[slot])).length > 0;
+    if (a.log.length && !(a.browsed && here)) slot = a.log[a.log.length - 1];
+    var ex = d.exercises[slot], e = ex && activeEntry(ex);
+    if (!e || !Rules.doneSets(e).length) { toast('Geen set om terug te nemen'); return; }
     for (var i = e.sets.length - 1; i >= 0; i--) if (e.sets[i] && e.sets[i].done) { e.sets.splice(i, 1); break; }
+    var li = a.log.lastIndexOf(slot); if (li >= 0) a.log.splice(li, 1);
+    a.exIdx = slot; a.restEndsAt = null;
+    toast('Set ' + (i + 1) + ' van ' + ex.name + ' teruggenomen');
     resetDraft(); store.save(); render();
   },
   ex: function(dir){
     var n = activeDay().exercises.length;
-    S.active.exIdx = (S.active.exIdx + (+dir) + n) % n;
+    S.active.exIdx = (S.active.exIdx + (+dir) + n) % n; S.active.browsed = true;
     resetDraft(); store.save(); render();
   },
   more: function(){ ui.view = 'more'; render(); },
@@ -708,8 +757,13 @@ var actions = {
   restSkip: function(){ S.active.restEndsAt = null; store.save(); render(); },
   finish: function(){
     var d = activeDay();
-    var done = S.active.exercises.map(function(e){ return { id:e.id, name:e.name, sets:e.sets.filter(function(s){ return s && s.done; }) }; })
-                                 .filter(function(e){ return e.sets.length; });
+    // In het logboek staat elke oefening één keer: twee vakken met dezelfde oefening worden samengevoegd.
+    var done = [];
+    S.active.exercises.forEach(function(e){
+      var sets = Rules.doneSets(e); if (!sets.length) return;
+      var same = done.find(function(x){ return x.id === e.id; });
+      if (same) same.sets = same.sets.concat(sets); else done.push({ id:e.id, name:e.name, sets:sets });
+    });
     if (!done.length) {
       if (confirm('Geen sets gelogd. Workout annuleren?')) { S.active = null; store.save(); ui.view = 'tabs'; ui.tab = 'today'; wake.off(); render(); }
       return;
@@ -723,7 +777,7 @@ var actions = {
     ui.pickDay = Rules.nextDayIndex(S.sessions, PLAN.length);
     ui.view = 'done'; ui.flash.slam = true; wake.off(); render(); window.scrollTo(0, 0);
   },
-  applySuggest: function(id, to){ S.kg[id] = +to; store.save(); toast(exName(id) + ' naar ' + fmtKg(+to) + ' kg'); render(); },
+  applySuggest: function(id, to){ S.kg[id] = +to; resetDraft(); store.save(); toast(exName(id) + ' naar ' + fmtKg(+to) + ' kg'); render(); },
   doneOk: function(){ ui.view = 'tabs'; ui.tab = 'today'; render(); window.scrollTo(0, 0); },
   home: function(){ ui.view = 'tabs'; ui.tab = 'today'; render(); },
   resume: function(){ ui.view = 'workout'; wake.on(); render(); window.scrollTo(0, 0); },
@@ -740,7 +794,7 @@ var actions = {
     ui.edit = { si: +si, ei: +p[0], k: +p[1], reps: x.reps, kg: x.kg };
     ui.view = 'editSet'; render(); window.scrollTo(0, 0);
   },
-  editReps: function(d){ ui.edit.reps = Math.max(0, ui.edit.reps + (+d)); render(); },
+  editReps: function(d){ var u = ui.edit, id = S.sessions[u.si].exercises[u.ei].id; u.reps = Math.max(0, u.reps + (+d) * (EX[id] && EX[id].timed ? 5 : 1)); render(); },
   editKg: function(v){ ui.edit.kg = +v; render(); },
   editSave: function(){
     var u = ui.edit, x = S.sessions[u.si].exercises[u.ei].sets[u.k];
@@ -778,6 +832,7 @@ var actions = {
     ui.view = 'planDay'; toast(exName(id) + ' toegevoegd aan ' + PLAN[ui.planDay].name); render();
   },
   planReset: function(){
+    if (S.active) { toast('Rond eerst je workout af'); return; }
     if (!confirm('Terug naar het standaardschema? Je eigen wijzigingen gaan verloren, je logboek blijft.')) return;
     S.plan = null; applyPlan(); store.save(); toast('Standaardschema terug'); render();
   },
@@ -796,13 +851,17 @@ var actions = {
   }
 };
 
+function step(){ return curEx().timed ? 5 : 1; }
 function buildSummary(before, session, d){
   var cmp = Rules.compareToPrevious(before, session);
   var repsDiff = 0, any = false;
-  cmp.forEach(function(c){ if (!c.first && c.kgTo === c.kgFrom) { repsDiff += c.repsTo - c.repsFrom; any = true; } });
+  cmp.forEach(function(c){ if (!c.first && c.kgTo === c.kgFrom && unit(c.id) === 'reps') { repsDiff += c.repsTo - c.repsFrom; any = true; } });
   var after = before.concat([session]);
   var next = [];
-  d.exercises.forEach(function(ex){ var s = Rules.suggestion(after, ex, ex.kg, false); if (s) next.push({ id: ex.id, name: ex.name, from: s.from, to: s.to }); });
+  d.exercises.forEach(function(ex){
+    if (next.some(function(n){ return n.id === ex.id; })) return;
+    var s = Rules.suggestion(after, exInfo(ex.id), ex.kg, d.light); if (s) next.push({ id: ex.id, name: ex.name, from: s.from, to: s.to, reason: s.reason });
+  });
   return {
     day: d.name, sets: session.exercises.reduce(function(a, e){ return a + e.sets.length; }, 0),
     planned: d.exercises.reduce(function(a, e){ return a + e.sets; }, 0),
@@ -851,15 +910,20 @@ document.getElementById('importFile').addEventListener('change', function(ev){
 
 /* ============ SCHERM AAN TIJDENS WORKOUT ============ */
 var wake = {
-  lock: null, supported: 'wakeLock' in navigator, status: 'uit',
+  lock: null, wanted: false, pending: false, supported: 'wakeLock' in navigator, status: 'uit',
   on: function(){
     if (!wake.supported) { wake.status = 'niet ondersteund'; return; }
+    wake.wanted = true;
+    if (wake.lock || wake.pending) return; // nooit twee sloten: het eerste zou blijven hangen
+    wake.pending = true;
     navigator.wakeLock.request('screen').then(function(l){
+      wake.pending = false;
+      if (!wake.wanted) { l.release().catch(function(){}); return; }
       wake.lock = l; wake.status = 'aan';
-      l.addEventListener('release', function(){ wake.status = 'vrijgegeven'; });
-    }).catch(function(e){ wake.status = 'geweigerd (' + e.name + ')'; });
+      l.addEventListener('release', function(){ if (wake.lock === l) { wake.lock = null; wake.status = 'vrijgegeven'; } });
+    }).catch(function(e){ wake.pending = false; wake.status = 'geweigerd (' + e.name + ')'; });
   },
-  off: function(){ if (wake.lock) { wake.lock.release().catch(function(){}); wake.lock = null; } wake.status = 'uit'; }
+  off: function(){ var l = wake.lock; wake.wanted = false; wake.lock = null; if (l) l.release().catch(function(){}); wake.status = 'uit'; }
 };
 document.addEventListener('visibilitychange', function(){
   if (document.visibilityState === 'visible') { if (S.active && ui.view === 'workout') wake.on(); render(); }
@@ -882,7 +946,7 @@ function animateIn(el){
     if (ui.view === 'done') countUp(el);
   }
   var f = ui.flash; ui.flash = {};
-  if (f.set) { var tiles = el.querySelectorAll('.sets .set'); if (tiles[f.set.idx] && curEx().id === f.set.id) tiles[f.set.idx].classList.add('pop'); }
+  if (f.set) { var tiles = el.querySelectorAll('.sets .set'); if (tiles[f.set.idx] && curEx().slot === f.set.slot) tiles[f.set.idx].classList.add('pop'); }
   if (f.rep) { var b = el.querySelector('.counter .val b'); if (b) b.classList.add('bump-' + f.rep); }
   if (f.timer) { var t = el.querySelector('#timer'); if (t) t.classList.add('slide'); }
   if (f.slam) { var h = el.querySelector('.h1'); if (h) h.classList.add('slam'); }
@@ -969,7 +1033,7 @@ function viewToday(){
   h += '</section>';
 
   h += '<section class="card list"><button class="fold" data-act="fold" data-arg="detail" aria-expanded="' + !ui.fold.detail + '"><span><span class="h2">' + esc(d.name) + ' in detail</span><span class="small muted" style="display:block">' + d.exercises.map(function(x){ return x.name; }).slice(0, 3).join(', ') + (d.exercises.length > 3 ? ' …' : '') + '</span></span>' + ICON.chev + '</button>' + (ui.fold.detail ? '' : d.exercises.map(function(ex){
-    return '<div class="item"><div><div>' + esc(ex.name) + (ex.elbow ? ' <span class="tag">elleboog</span>' : '') + '</div><div class="small muted">' + ex.sets + ' × ' + esc(ex.reps) + (ex.ss ? ' · superset' : '') + '</div></div><div class="num">' + (ex.kg ? fmtKg(ex.kg) + ' kg' : 'lichaam') + '</div></div>';
+    return '<div class="item"><div><div>' + esc(ex.name) + (ex.elbow ? ' <span class="tag">elleboog</span>' : '') + '</div><div class="small muted">' + ex.sets + ' × ' + esc(ex.reps) + (ex.ss != null ? ' · superset' : '') + '</div></div><div class="num">' + (ex.kg ? fmtKg(ex.kg) + ' kg' : 'lichaam') + '</div></div>';
   }).join('')) + '</section>';
   h += '</div>';
   return h;
@@ -978,17 +1042,19 @@ function viewToday(){
 function viewWorkout(){
   var d = activeDay(), ex = d.exercises[S.active.exIdx], e = activeEntry(ex), idx = nextSetIdx(ex, e);
   ensureDraft();
-  var prev = idx === null ? null : Rules.lastRepsFor(S.sessions, ex.id, idx);
-  var sug = Rules.suggestion(S.sessions, ex, ex.kg, d.light);
+  var prev = idx === null ? null : Rules.lastRepsFor(S.sessions, ex.id, idx, ex.kg);
+  var known = prev === null && Rules.entriesFor(S.sessions, ex.id).length > 0;
+  var norm = exInfo(ex.id), goal = ex.kg && !d.light ? Rules.stepReps(ex.kg, norm.reps) : null;
+  var sug = Rules.suggestion(S.sessions, norm, ex.kg, d.light);
   var tired = sug ? null : Rules.fatigue(S.sessions, ex, ex.kg, d.light);
   var mins = Math.floor((Date.now() - S.active.startedAt) / 60000);
   var anyDone = e.sets.some(function(s){ return s && s.done; });
   var h = '';
   h += '<div class="topbar"><button class="icon-btn" data-act="home" aria-label="Naar start (workout blijft lopen)">' + ICON.back + '</button><span class="eyebrow">' + esc(d.name) + ' · ' + mins + ' min' + (d.light ? ' · licht' : '') + '</span><button class="icon-btn" data-act="finish" style="padding:0 12px;color:var(--accent);font-weight:600">Klaar</button></div>';
-  h += '<div class="between"><div class="eyebrow acc">' + (ex.muscle ? '● ' + esc(ex.muscle) + ' · ' : '') + 'Oefening ' + (S.active.exIdx + 1) + ' / ' + d.exercises.length + (ex.ss ? ' · superset' : '') + '</div>';
+  h += '<div class="between"><div class="eyebrow acc">' + (ex.muscle ? '● ' + esc(ex.muscle) + ' · ' : '') + 'Oefening ' + (S.active.exIdx + 1) + ' / ' + d.exercises.length + (ex.ss != null ? ' · superset' : '') + '</div>';
   h += '<button class="icon-btn" data-act="more" aria-label="Extra set, oefening toevoegen of wisselen" style="background:var(--card2)">' + ICON.plus + '</button></div>';
   h += '<h1 class="h1">' + esc(ex.name) + '</h1>';
-  h += '<div class="muted small" style="margin-top:4px">' + ex.sets + ' × ' + esc(ex.reps) + ' · rust ' + (ex.ss ? '0' : ex.rest) + ' s' + (ex.swapped ? ' · gewisseld' : '') + (ex.added ? ' · extra' : '') + '</div>';
+  h += '<div class="muted small" style="margin-top:4px">' + ex.sets + ' × ' + esc(ex.reps) + ' · rust ' + (ex.ss != null ? '0' : ex.rest) + ' s' + (goal ? ' · zwaarder vanaf ' + goal + ' reps' : '') + (ex.swapped ? ' · gewisseld' : '') + (ex.added ? ' · extra' : '') + '</div>';
   h += '<div class="sets">';
   for (var i = 0; i < ex.sets; i++) {
     var s = e.sets[i], cls = s && s.done ? 'done' : (i === idx ? 'cur' : '');
@@ -999,7 +1065,7 @@ function viewWorkout(){
   if (tired) h += '<button class="suggest" style="margin-top:12px;background:var(--card2);color:var(--text);border:1px solid var(--warn)" data-act="applySuggest" data-arg="' + esc(ex.id) + '" data-arg2="' + tired.to + '"><div class="eyebrow" style="color:var(--warn)">Even een stap terug?</div><div class="num" style="font-size:24px">' + fmtKg(tired.from) + ' → ' + fmtKg(tired.to) + ' kg · tik om toe te passen</div><div class="small muted">' + esc(tired.reason) + ' Lichter en goed uitgevoerd brengt je sneller terug.</div></button>';
   h += '<div class="spacer"></div>';
   if (idx !== null) {
-    h += '<div class="counter"><button class="pm" data-act="minus" aria-label="Rep minder">−</button><div class="val"><b class="' + (ui.touched ? '' : 'ghost') + '">' + ui.draftReps + '</b><span class="eyebrow">' + (prev != null ? 'Reps · vorig ' + prev : 'Reps · eerste keer') + '</span></div><button class="pm" data-act="plus" aria-label="Rep meer">+</button></div>';
+    h += '<div class="counter"><button class="pm" data-act="minus" aria-label="' + (ex.timed ? '5 seconden minder' : 'Rep minder') + '">−</button><div class="val"><b class="' + (ui.touched ? '' : 'ghost') + '">' + ui.draftReps + '</b><span class="eyebrow">' + (ex.timed ? 'Seconden' : 'Reps') + ' · ' + (prev != null ? 'vorig ' + prev : known ? (ex.kg ? 'nieuw gewicht' : 'nieuwe set') : 'eerste keer') + '</span></div><button class="pm" data-act="plus" aria-label="' + (ex.timed ? '5 seconden meer' : 'Rep meer') + '">+</button></div>';
     if (ex.kg) {
       var lo = Rules.prevStep(ex.kg), hi = Rules.nextStep(ex.kg);
       h += '<div class="ladder">' + (lo !== null ? '<button data-act="kg" data-arg="' + lo + '" aria-label="Lichter: ' + fmtKg(lo) + ' kg">' + fmtKg(lo) + '</button>' : '') + '<button class="on" aria-pressed="true">' + fmtKg(ex.kg) + ' KG</button>' + (hi !== null ? '<button data-act="kg" data-arg="' + hi + '" aria-label="Zwaarder: ' + fmtKg(hi) + ' kg">' + fmtKg(hi) + '</button>' : '') + '</div>';
@@ -1048,7 +1114,7 @@ function viewEditSet(){
   var u = ui.edit, s = S.sessions[u.si], e = s.exercises[u.ei];
   var h = subTop('editCancel', 'Set aanpassen') + '<div class="stack">';
   h += '<div><h1 class="h1">' + esc(e.name) + '</h1><div class="muted small" style="margin-top:4px">' + esc(s.dayName || PLAN[s.dayIndex].name) + ' · ' + esc(fmtDate(s.endedAt)) + ' · set ' + (u.k + 1) + '</div></div>';
-  h += '<div class="counter"><button class="pm" data-act="editReps" data-arg="-1" aria-label="Rep minder">−</button><div class="val"><b>' + u.reps + '</b><span class="eyebrow">Reps</span></div><button class="pm" data-act="editReps" data-arg="1" aria-label="Rep meer">+</button></div>';
+  h += '<div class="counter"><button class="pm" data-act="editReps" data-arg="-1" aria-label="Rep minder">−</button><div class="val"><b>' + u.reps + '</b><span class="eyebrow">' + (unit(e.id) === 's' ? 'Seconden' : 'Reps') + '</span></div><button class="pm" data-act="editReps" data-arg="1" aria-label="Rep meer">+</button></div>';
   var opts = [0].concat(Rules.LADDER);
   if (opts.indexOf(u.kg) < 0) opts.push(u.kg);
   h += '<div class="ladder">' + opts.map(function(k){ return '<button class="' + (k === u.kg ? 'on' : '') + '" data-act="editKg" data-arg="' + k + '" aria-pressed="' + (k === u.kg) + '">' + (k ? fmtKg(k) : 'lichaam') + '</button>'; }).join('') + '</div>';
@@ -1110,14 +1176,14 @@ function viewDone(){
   h += '<div class="card grow"><div class="big-num" data-count="' + s.worse + '">' + s.worse + '</div><div class="small muted">achteruit</div></div></div>';
   if (s.prs.length) h += '<section class="card"><h2 class="h2" style="color:var(--info);margin-bottom:6px">Nieuw record</h2>' + s.prs.map(function(p){ return '<div class="between" style="padding:4px 0"><span>' + esc(p.name) + '</span><span class="num">' + fmtKg(p.kg) + ' kg</span></div>'; }).join('') + '</section>';
   if (s.better.length) h += '<section class="card list"><h2 class="h2" style="margin-bottom:4px">Wat beter ging</h2>' + s.better.map(function(b){
-    var txt = b.kgTo > b.kgFrom ? fmtKg(b.kgFrom) + ' → ' + fmtKg(b.kgTo) + ' kg' : b.repsFrom + ' → ' + b.repsTo + ' reps';
+    var txt = b.kgTo > b.kgFrom ? fmtKg(b.kgFrom) + ' → ' + fmtKg(b.kgTo) + ' kg' : b.repsFrom + ' → ' + b.repsTo + ' ' + unit(b.id);
     return '<div class="item"><span>' + esc(b.name) + '</span><span class="num">' + txt + '</span></div>';
   }).join('') + '</section>';
   else h += '<div class="card muted">' + (s.worse ? 'Vandaag niets beter dan vorige keer. Gebeurt, volgende keer opnieuw.' : 'Eerste keer of gelijk aan vorige keer. Volgende keer vergelijkt de app per oefening.') + '</div>';
   s.next.forEach(function(n){
-    h += '<section class="suggest"><div class="eyebrow" style="color:inherit">Volgende keer</div><div class="num" style="font-size:26px;text-transform:uppercase">' + esc(n.name) + ' naar ' + fmtKg(n.to) + ' kg</div><div class="small">Top van de range gehaald. Wordt automatisch voorgesteld.</div></section>';
+    h += '<section class="suggest"><div class="eyebrow" style="color:inherit">Volgende keer</div><div class="num" style="font-size:26px;text-transform:uppercase">' + esc(n.name) + ' naar ' + fmtKg(n.to) + ' kg</div><div class="small">' + esc(n.reason) + ' Wordt automatisch voorgesteld.</div></section>';
   });
-  if (s.ago) h += '<section class="card" style="border:1px solid var(--line);background:transparent"><div class="eyebrow">6 weken geleden</div><div style="margin-top:4px;line-height:1.4">' + esc(s.ago.name) + ' deed je toen met <b>' + fmtKg(s.ago.kgThen) + ' kg</b> (' + s.ago.repsThen + ' reps). Vandaag <b style="color:var(--accent)">' + fmtKg(s.ago.kgNow) + ' kg</b> (' + s.ago.repsNow + ' reps).</div></section>';
+  if (s.ago) h += '<section class="card" style="border:1px solid var(--line);background:transparent"><div class="eyebrow">6 weken geleden</div><div style="margin-top:4px;line-height:1.4">' + esc(s.ago.name) + ' deed je toen ' + (s.ago.kgNow ? 'met <b>' + fmtKg(s.ago.kgThen) + ' kg</b> (' + s.ago.repsThen + ' reps). Vandaag <b style="color:var(--accent)">' + fmtKg(s.ago.kgNow) + ' kg</b> (' + s.ago.repsNow + ' reps).' : '<b>' + s.ago.repsThen + ' ' + unit(s.ago.id) + '</b>. Vandaag <b style="color:var(--accent)">' + s.ago.repsNow + ' ' + unit(s.ago.id) + '</b>.') + '</div></section>';
   h += '<div class="spacer"></div><button class="btn-big btn-light" data-act="doneOk">Verder</button></div>';
   return h;
 }
@@ -1175,7 +1241,7 @@ function viewHistory(){
     h += '<div class="small muted" style="margin-top:2px">' + sets + (sets === 1 ? ' set · ' : ' sets · ') + mins + ' min' + (s.light ? ' · lichte week' : '') + (s.prs && s.prs.length ? ' · <span class="tag pr">' + s.prs.length + ' record' + (s.prs.length > 1 ? 's' : '') + '</span>' : '') + '</div></button>';
     if (open) {
       h += '<div class="list" style="margin-top:8px">' + s.exercises.map(function(e, ei){
-        return '<div class="item" style="flex-wrap:wrap"><span>' + esc(e.name) + '</span><span style="display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end">' + e.sets.map(function(x, k){ return '<button class="chip" data-act="editSet" data-arg="' + i + '" data-arg2="' + ei + ':' + k + '" aria-label="Set ' + (k + 1) + ' aanpassen">' + x.reps + (x.kg ? '×' + fmtKg(x.kg) : '') + '</button>'; }).join('') + '</span></div>';
+        return '<div class="item" style="flex-wrap:wrap"><span>' + esc(e.name) + '</span><span style="display:flex;flex-wrap:wrap;gap:4px;justify-content:flex-end">' + e.sets.map(function(x, k){ return '<button class="chip" data-act="editSet" data-arg="' + i + '" data-arg2="' + ei + ':' + k + '" aria-label="Set ' + (k + 1) + ' aanpassen">' + x.reps + (unit(e.id) === 's' ? ' s' : '') + (x.kg ? '×' + fmtKg(x.kg) : '') + '</button>'; }).join('') + '</span></div>';
       }).join('') + '</div><div class="small muted" style="margin-top:6px">Tik op een set om hem aan te passen.</div><button class="btn btn-danger" style="width:100%;margin-top:10px" data-act="deleteSession" data-arg="' + i + '">Sessie verwijderen</button>';
     }
     h += '</section>';
@@ -1194,16 +1260,21 @@ function viewProgress(){
   h += '<label class="small muted" for="progSel">Oefening</label><select id="progSel" class="pick">' + ids.map(function(x){ return '<option value="' + esc(x) + '"' + (x === id ? ' selected' : '') + '>' + esc(exName(x)) + '</option>'; }).join('') + '</select>';
   var bestKg = ser.reduce(function(a, p){ return Math.max(a, p.kg); }, 0);
   var bestRm = ser.reduce(function(a, p){ return Math.max(a, p.e1rm); }, 0);
-  h += '<div class="row" style="align-items:stretch"><div class="card grow"><div class="big-num">' + (bestKg ? fmtKg(bestKg) : '–') + '<span class="small muted"> kg</span></div><div class="small muted">zwaarst</div></div><div class="card grow"><div class="big-num">' + (bestRm ? fmtKg(Math.round(bestRm)) : '–') + '<span class="small muted"> kg</span></div><div class="small muted">geschat 1RM</div></div><div class="card grow"><div class="big-num">' + ser.length + '</div><div class="small muted">sessies</div></div></div>';
-  h += '<section class="card stack" style="gap:10px"><div class="between" style="align-items:center"><h2 class="h2">Per sessie</h2><div class="seg" role="group" aria-label="Meetwaarde">' + [['kg','kg'],['e1rm','1RM'],['vol','Volume']].map(function(m){ return '<button data-act="metric" data-arg="' + m[0] + '" class="' + (ui.progMetric === m[0] ? 'on' : '') + '" aria-pressed="' + (ui.progMetric === m[0]) + '">' + m[1] + '</button>'; }).join('') + '</div></div>';
-  h += chart(ser, ui.progMetric) + '</section>';
+  // Lichaamsgewicht: geen kg of 1RM, wel reps (of seconden) per set en in totaal.
+  var body = !bestKg, u = unit(id), most = ser.reduce(function(a, p){ return Math.max(a, p.best); }, 0), last = ser[ser.length - 1];
+  var metrics = body ? [['best','Beste set'],['reps','Totaal']] : [['kg','kg'],['e1rm','1RM'],['vol','Volume']];
+  var metric = metrics.some(function(m){ return m[0] === ui.progMetric; }) ? ui.progMetric : body ? 'best' : 'e1rm';
+  if (body) h += '<div class="row" style="align-items:stretch">' + [[most, u, 'beste set'], [last.reps, u, 'laatste totaal'], [ser.length, '', 'sessies']].map(function(c){ return '<div class="card grow"><div class="big-num">' + c[0] + '<span class="small muted"> ' + c[1] + '</span></div><div class="small muted">' + c[2] + '</div></div>'; }).join('') + '</div>';
+  else h += '<div class="row" style="align-items:stretch"><div class="card grow"><div class="big-num">' + (bestKg ? fmtKg(bestKg) : '–') + '<span class="small muted"> kg</span></div><div class="small muted">zwaarst</div></div><div class="card grow"><div class="big-num">' + (bestRm ? fmtKg(Math.round(bestRm)) : '–') + '<span class="small muted"> kg</span></div><div class="small muted">geschat 1RM</div></div><div class="card grow"><div class="big-num">' + ser.length + '</div><div class="small muted">sessies</div></div></div>';
+  h += '<section class="card stack" style="gap:10px"><div class="between" style="align-items:center"><h2 class="h2">Per sessie</h2><div class="seg" role="group" aria-label="Meetwaarde">' + metrics.map(function(m){ return '<button data-act="metric" data-arg="' + m[0] + '" class="' + (metric === m[0] ? 'on' : '') + '" aria-pressed="' + (metric === m[0]) + '">' + m[1] + '</button>'; }).join('') + '</div></div>';
+  h += chart(ser, metric, u) + '</section>';
   var rt = Rules.repsToNext(S.sessions, info, kg);
   if (rt) {
     var pct = Math.min(100, rt.have / rt.need * 100);
     h += '<section class="card stack" style="gap:8px"><div class="between"><h2 class="h2">Naar ' + fmtKg(rt.to) + ' kg</h2><span class="num" style="font-size:18px">' + rt.have + ' / ' + rt.need + ' reps</span></div><div class="bars" style="grid-template-columns:1fr"><div class="track" style="height:12px"><i class="ok" style="width:' + pct + '%"></i></div></div>';
-    h += '<div class="small muted">' + (info.elbow ? 'Elleboogregel: je stijgt pas als je de top van de range twee sessies op rij haalt.' : 'Haal de top van de range op alle sets en de app stelt het volgende gewicht voor.') + '</div></section>';
+    h += '<div class="small muted">' + (info.elbow ? 'Elleboogregel: haal ' + rt.goal + ' reps op alle sets, twee sessies op rij.' : 'Haal ' + rt.goal + ' reps op alle sets en de app stelt het volgende gewicht voor.') + ' De stap is ' + Math.round((rt.to / kg - 1) * 100) + '%, daarom bouw je eerst reps op.' + '</div></section>';
   }
-  h += '<section class="card"><h2 class="h2" style="margin-bottom:8px">Gewichtsladder</h2><div class="ladder" style="justify-content:flex-start">' + Rules.LADDER.map(function(x){
+  if (!body) h += '<section class="card"><h2 class="h2" style="margin-bottom:8px">Gewichtsladder</h2><div class="ladder" style="justify-content:flex-start">' + Rules.LADDER.map(function(x){
     return '<span class="num" style="height:36px;padding:0 10px;border-radius:999px;display:inline-flex;align-items:center;' + (Math.abs(x - kg) < .01 ? 'background:var(--accent);color:var(--accent-ink)' : x < kg ? 'background:var(--card3)' : 'border:1px dashed #3A4260;color:var(--muted)') + '">' + fmtKg(x) + '</span>';
   }).join('') + '</div></section>';
   var recent = [];
@@ -1212,7 +1283,7 @@ function viewProgress(){
   return h + '</div>';
 }
 
-function chart(ser, metric){
+function chart(ser, metric, repUnit){
   if (ser.length < 2) return '<div class="small muted">Na twee sessies van deze oefening verschijnt hier een grafiek.</div>';
   var pts = ser.slice(-12), W = 320, H = 160, L = 36, R = 8, T = 12, B = 24;
   var vals = pts.map(function(p){ return p[metric]; });
@@ -1221,8 +1292,9 @@ function chart(ser, metric){
   var x = function(i){ return L + (W - L - R) * (pts.length === 1 ? .5 : i / (pts.length - 1)); };
   var y = function(v){ return T + (H - T - B) * (1 - (v - lo) / (hi - lo)); };
   var path = pts.map(function(p, i){ return (i ? 'L' : 'M') + x(i).toFixed(1) + ' ' + y(p[metric]).toFixed(1); }).join(' ');
-  var unit = metric === 'vol' ? 'kg·reps' : 'kg';
-  var s = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + (metric === 'kg' ? 'Zwaarste set' : metric === 'e1rm' ? 'Geschat 1RM' : 'Volume') + ' per sessie, van ' + fmtKg(vals[0]) + ' naar ' + fmtKg(vals[vals.length - 1]) + ' ' + unit + '">';
+  var label = { kg:'Zwaarste set', e1rm:'Geschat 1RM', vol:'Volume', best:'Beste set', reps:'Totaal' }[metric];
+  var unitTxt = metric === 'vol' ? 'kg·reps' : metric === 'best' || metric === 'reps' ? repUnit : 'kg';
+  var s = '<svg class="chart" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + label + ' per sessie, van ' + fmtKg(vals[0]) + ' naar ' + fmtKg(vals[vals.length - 1]) + ' ' + unitTxt + '">';
   [lo, (lo + hi) / 2, hi].forEach(function(v){ s += '<line x1="' + L + '" x2="' + (W - R) + '" y1="' + y(v) + '" y2="' + y(v) + '" stroke="#2A3150"/><text x="0" y="' + (y(v) + 4) + '" fill="#9AA1B8" font-size="11" font-family="Big Shoulders Display">' + fmtKg(Math.round(v * 10) / 10) + '</text>'; });
   s += '<text x="' + L + '" y="' + (H - 4) + '" fill="#9AA1B8" font-size="11" font-family="Manrope">' + esc(fmtDate(pts[0].t, { day:'numeric', month:'short' })) + '</text>';
   s += '<text x="' + (W - R) + '" y="' + (H - 4) + '" fill="#9AA1B8" font-size="11" font-family="Manrope" text-anchor="end">' + esc(fmtDate(pts[pts.length - 1].t, { day:'numeric', month:'short' })) + '</text>';
@@ -1296,6 +1368,7 @@ if ('serviceWorker' in navigator) {
   navigator.serviceWorker.register('sw.js').then(function(){ swStatus = 'klaar'; }).catch(function(e){ swStatus = 'fout: ' + e.message; });
 }
 
+if (S.active) wake.on(); // iOS sluit de app soms midden in een workout
 render();
 </script>
 </body>
