@@ -46,9 +46,9 @@ test('volledige workout loggen, superset zonder rust, rotatie gaat door', () => 
     const name = a.$('.h1').textContent;
     a.click('[data-act="setDone"]');
     const st = a.state().active;
-    if (name === 'Bicep Curl') {
+    if (name === 'Reverse Fly') {
       assert.strictEqual(st.restEndsAt === null || st.restEndsAt < Date.now() + 1000, true, 'geen rust na superset-set');
-      assert.strictEqual(a.$('.h1').textContent, 'Hammer Curl', 'superset springt naar partner');
+      assert.strictEqual(a.$('.h1').textContent, 'Bicep Curl', 'superset springt naar partner');
     }
     if (a.$('[data-act="restSkip"]')) a.click('[data-act="restSkip"]');
     if (!a.$('[data-act="setDone"]')) {
@@ -127,7 +127,7 @@ test('wisselen: Bicep Curl naar Concentration Curl, historiek per oefening', () 
   a.click('[data-act="swapTo"][data-arg="conc-curl"]');
   assert.strictEqual(a.$('.h1').textContent, 'Concentration Curl');
   a.click('[data-act="setDone"]');
-  assert.strictEqual(a.$('.h1').textContent, 'Hammer Curl', 'superset blijft werken na wissel');
+  assert.strictEqual(a.$('.h1').textContent, 'Reverse Fly', 'superset blijft werken na wissel');
   const ex = a.state().active.exercises.find((e) => e.id === 'conc-curl');
   assert.ok(ex && ex.sets[0].done);
   assert.deepStrictEqual(a.errors, []);
@@ -135,9 +135,9 @@ test('wisselen: Bicep Curl naar Concentration Curl, historiek per oefening', () 
 
 test('lichte week 6: een set minder en het staat erbij', () => {
   const W = 7 * 86400000;
-  const s = { v: 2, kg: {}, active: null, lastExport: null, sessions: [
-    { dayIndex: 4, startedAt: Date.now() - 5 * W - 3600000, endedAt: Date.now() - 5 * W, exercises: [] }
-  ] };
+  const monday = new Date(); monday.setHours(12, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+  const s = { v: 2, kg: {}, active: null, lastExport: null, sessions: [] };
+  for (let w = 5; w >= 1; w--) for (let k = 0; k < 3; k++) { const t = monday.getTime() - w * W + k * 86400000; s.sessions.push({ dayIndex: 4, startedAt: t - 3600000, endedAt: t, exercises: [] }); }
   const a = boot(s);
   assert.match(a.text(), /week 6 van 6/);
   assert.match(a.text(), /Lichte week/);
@@ -374,9 +374,9 @@ const doneBy = (a) => Object.fromEntries(a.state().active.exercises.map((e) => [
 
 test('wisselen naar een oefening die al in de dag zit houdt de sets apart', () => {
   const a = boot(); go(a, 0, 0);
-  swap(a, 'incline-press');
+  swap(a, 'feet-pushup');
   for (let i = 0; i < 4; i++) a.click('[data-act="setDone"]');
-  assert.strictEqual(a.$('.h1').textContent, 'Incline DB Press', 'eigen vak van Incline is nog open');
+  assert.strictEqual(a.$('.h1').textContent, 'Push-up (voeten verhoogd)', 'eigen vak is nog open');
   assert.strictEqual(a.w.document.querySelectorAll('.sets .done').length, 0);
   for (let i = 0; i < 3; i++) a.click('[data-act="setDone"]');
   assert.deepStrictEqual([doneBy(a)[0], doneBy(a)[1]], [4, 3]);
@@ -388,20 +388,24 @@ test('wisselen naar een oefening die al in de dag zit houdt de sets apart', () =
 });
 
 test('superset blijft wisselen als beide vakken dezelfde oefening hebben', () => {
-  const a = boot(); go(a, 1, 4);
+  const s = W2(); s.plan = JSON.parse(JSON.stringify(boot().w.eval('DEFAULT_PLAN')));
+  const ex = s.plan[1].exercises; delete ex[3].ss; ex[4].ss = 'hammer-curl'; // superset zoals voor v2.5
+  const a = boot(s); go(a, 1, 4);
   swap(a, 'hammer-curl');
   for (let i = 0; i < 6; i++) a.click('[data-act="setDone"]');
   assert.deepStrictEqual([doneBy(a)[4], doneBy(a)[5]], [3, 3]);
 });
 
 test('wisselen gebruikt gewicht en reps van de nieuwe oefening', () => {
-  const a = boot(); go(a, 3, 5);
+  const s0 = W2(); s0.plan = JSON.parse(JSON.stringify(boot().w.eval('DEFAULT_PLAN')));
+  s0.plan[3].exercises.push({ id: 'tricep-dip', sets: 3, reps: 'max', kg: 0, rest: 60 }); // eigen schema met dips
+  const a = boot(s0); go(a, 3, 5);
   assert.strictEqual(a.$('.h1').textContent, 'Tricep Dip');
   swap(a, 'close-press');
   assert.match(a.$('.ladder .on').textContent, /9,5/);
   assert.match(a.text(), /3 × 8-12/);
   a.click('[data-act="setDone"]');
-  assert.strictEqual(a.state().active.exercises.find((e) => e.id === 'close-press').sets[0].kg, 9.5);
+  assert.strictEqual(a.state().active.exercises.find((e) => e.slot === 5).sets[0].kg, 9.5);
   const b = boot(); go(b, 0, 3);
   swap(b, 'lateral-raise');
   assert.match(b.$('.ladder .on').textContent, /^7 /);
@@ -410,16 +414,16 @@ test('wisselen gebruikt gewicht en reps van de nieuwe oefening', () => {
 test('ongedaan: na de laatste set, in een superset en na zelf bladeren', () => {
   const a = boot(); go(a, 0, 0);
   for (let i = 0; i < 4; i++) a.click('[data-act="setDone"]');
-  assert.strictEqual(a.$('.h1').textContent, 'Incline DB Press');
+  assert.strictEqual(a.$('.h1').textContent, 'Push-up (voeten verhoogd)');
   a.click('[data-act="undo"]');
   assert.strictEqual(a.$('.h1').textContent, 'Chest Press (vloer)');
   assert.strictEqual(doneBy(a)[0], 3);
   assert.strictEqual(a.state().active.restEndsAt, null, 'rusttimer stopt mee');
-  const b = boot(); go(b, 1, 4);
-  for (let i = 0; i < 3; i++) b.click('[data-act="setDone"]'); // bicep, hammer, bicep
+  const b = boot(); go(b, 1, 3);
+  for (let i = 0; i < 3; i++) b.click('[data-act="setDone"]'); // reverse fly, bicep, reverse fly
   b.click('[data-act="undo"]');
-  assert.deepStrictEqual([doneBy(b)[4], doneBy(b)[5]], [1, 1]);
-  assert.strictEqual(b.$('.h1').textContent, 'Bicep Curl');
+  assert.deepStrictEqual([doneBy(b)[3], doneBy(b)[4]], [1, 1]);
+  assert.strictEqual(b.$('.h1').textContent, 'Reverse Fly');
   const c = boot(); go(c, 0, 0);
   c.click('[data-act="setDone"]'); c.click('[data-act="ex"][data-arg="1"]'); c.click('[data-act="setDone"]');
   c.click('[data-act="ex"][data-arg="-1"]'); c.click('[data-act="undo"]');
@@ -506,10 +510,13 @@ test('service worker ruimt alleen eigen caches op', async () => {
   assert.deepStrictEqual(deleted, ['workout-v2-7', 'workout-poc-v1']);
 });
 
-test('schema v2.3: minder elleboogsets, reverse fly telt bij schouders', () => {
+test('schema v2.5: geen bankje nodig, minder elleboogsets, elke superset verschillende spieren', () => {
   const a = boot(), P = a.w.eval('DEFAULT_PLAN'), EX = a.w.eval('EX'), n = {}; let elbow = 0;
   P.forEach((d) => d.exercises.forEach((x) => { const m = EX[x.id].muscle; n[m] = (n[m] || 0) + x.sets; if (EX[x.id].elbow) elbow += x.sets; }));
-  assert.deepStrictEqual([n.Borst, n.Rug, n.Schouders, n.Armen, elbow], [20, 17, 20, 16, 16]);
+  assert.deepStrictEqual([n.Borst, n.Rug, n.Schouders, n.Armen, elbow], [17, 17, 22, 16, 13]);
+  const ids = P.flatMap((d) => d.exercises.map((x) => x.id));
+  assert.ok(!ids.includes('incline-press') && !ids.includes('tricep-dip'));
+  P.forEach((d) => d.exercises.forEach((x) => { if (x.ss) assert.notStrictEqual(EX[x.ss].muscle, EX[x.id].muscle); }));
 });
 
 /* ---- v2.4: UI ---- */
@@ -559,4 +566,23 @@ test('sets in Geschiedenis tonen reps en eenheid', () => {
   const a = boot(s);
   a.click('[data-act="tab"][data-arg="history"]'); a.click('[data-act="toggleSession"][data-arg="0"]');
   assert.deepStrictEqual([...a.w.document.querySelectorAll('.chip')].map((c) => c.textContent), ['10× 12 kg', '45sec']);
+});
+
+test('doel staat bij de reps: iets meer dan vorige keer, niet voorbij de stap', () => {
+  const s = W2(); const e = (r) => [{ id: 'chest-press', name: 'Chest Press', sets: [{ reps: r, kg: 12, done: true }] }];
+  s.sessions = [sessAt(2, e(9))];
+  const a = boot(s); go(a, 0, 0);
+  assert.match(a.text(), /Doel 10 repsvorig 9/);
+  s.sessions = [sessAt(2, e(14))];
+  const b = boot(s); go(b, 0, 0);
+  assert.match(b.text(), /Doel 14 reps/, 'bij 14 reps is zwaarder de volgende stap');
+  const c = boot(); go(c, 0, 0);
+  assert.doesNotMatch(c.text(), /Doel/);
+});
+
+test('elke oefening in het standaardschema heeft een alternatief', () => {
+  const a = boot(), EX = a.w.eval('EX'), ALT = a.w.eval('ALT');
+  a.w.eval('DEFAULT_PLAN').forEach((d) => d.exercises.forEach((x) => {
+    assert.ok(ALT[x.id] && ALT[x.id].length && ALT[x.id].every((id) => EX[id]), x.id);
+  }));
 });

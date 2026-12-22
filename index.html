@@ -178,14 +178,14 @@ var Rules = (function(){
   var LADDER = [2, 3.25, 4.5, 7, 9.5, 12, 14.5, 17];
   var DAY = 86400000, WEEK = 7 * DAY;
   var MAX_STEP_REPS = 20; // boven 20 reps wordt de schatting te onnauwkeurig en de set te lang
-  var BLOCK_WEEKS = 6, MIN_WEEK = 3, FULL_WEEK = 5, MAX_FREE = 3;
+  var BLOCK_WEEKS = 6, MIN_WEEK = 3, FATIGUE_DROP = 2, FULL_WEEK = 5, MAX_FREE = 3;
 
   function parseRange(s){
-    var m = /^(\d+)\s*-\s*(\d+)$/.exec(String(s||'').trim());
+    var m = /^(\d+)\s*-\s*(\d+)(?:\/been)?$/.exec(String(s||'').trim());
     if (m) return { min: +m[1], max: +m[2] };
-    m = /^(\d+)$/.exec(String(s||'').trim());
+    m = /^(\d+)(?:\/been)?$/.exec(String(s||'').trim());
     if (m) return { min: +m[1], max: +m[1] };
-    return null; // "max", "45-60s", "8/been": geen automatische progressie
+    return null; // "max", "45-60s": geen automatische progressie
   }
   function ladderIndex(kg){
     for (var i = 0; i < LADDER.length; i++) if (Math.abs(LADDER[i] - kg) < 0.01) return i;
@@ -226,9 +226,11 @@ var Rules = (function(){
   function hitTop(entry, ex, kg){ var r = parseRange(ex.reps); return !!r && hitReps(entry, ex, kg, r.max); }
   // Reps die je op dit gewicht nodig hebt om op de volgende stap de onderkant van je range te halen
   // (Epley). De ladder springt 17 tot 56%, dus de top van de range alleen is daarvoor te weinig.
-  function stepReps(kg, reps){
+  // bodyload: je lichaam is het grootste deel van de last, dus de sprong is klein en de top van de range volstaat.
+  function stepReps(kg, reps, bodyload){
     var r = parseRange(reps), nxt = nextStep(kg);
     if (!r || nxt === null) return null;
+    if (bodyload) return r.max;
     var need = Math.ceil(30 * (nxt * (1 + r.min / 30) / kg - 1) - 1e-9);
     return Math.max(r.max, Math.min(MAX_STEP_REPS, need));
   }
@@ -240,7 +242,7 @@ var Rules = (function(){
     if (deload || !kg || !parseRange(ex.reps)) return null;
     var nxt = nextStep(kg);
     if (nxt === null) return null;
-    var es = entriesFor(heavy(sessions), ex.id), goal = stepReps(kg, ex.reps);
+    var es = entriesFor(heavy(sessions), ex.id), goal = stepReps(kg, ex.reps, ex.bodyload);
     var need = ex.elbow ? 2 : 1;
     if (es.length < need) return null;
     for (var i = 0; i < need; i++) if (!hitReps(es[i], ex, kg, goal)) return null;
@@ -250,7 +252,7 @@ var Rules = (function(){
   function repsToNext(sessions, ex, kg){
     var r = parseRange(ex.reps);
     if (!r || !kg || nextStep(kg) === null) return null;
-    var goal = stepReps(kg, ex.reps), need = ex.sets * goal, have = 0;
+    var goal = stepReps(kg, ex.reps, ex.bodyload), need = ex.sets * goal, have = 0;
     var last = entriesFor(heavy(sessions), ex.id)[0];
     if (last) doneSets(last).slice(0, ex.sets).forEach(function(s){ if (s.kg === kg) have += Math.min(s.reps, goal); });
     return { have: have, need: need, to: nextStep(kg), goal: goal };
@@ -289,12 +291,16 @@ var Rules = (function(){
   }
   function weeksBetween(a, b){ return Math.round((weekStart(b) - weekStart(a)) / WEEK); }
 
-  // Blok van 6 weken, gerekend vanaf de week van je eerste sessie. Week 6 is lichter.
+  // Blok van 6 weken. Alleen weken met minstens 3 trainingen tellen mee: na 5 zulke weken volgt één
+  // lichtere kalenderweek, daarna start een nieuw blok. Een week rust schuift het blok dus niet op.
   function blockInfo(sessions, now){
-    var start = sessions.length ? weekStart(sessions[0].endedAt) : weekStart(now);
-    var w = Math.max(0, weeksBetween(start, now));
-    var week = (w % BLOCK_WEEKS) + 1;
-    return { block: Math.floor(w / BLOCK_WEEKS) + 1, week: week, light: week === BLOCK_WEEKS };
+    var counts = weekCounts(sessions), block = 1, week = 1;
+    var n = sessions.length ? weeksBetween(sessions[0].endedAt, now) : 0;
+    for (var i = 0; i < n; i++) {
+      if (week === BLOCK_WEEKS) { block++; week = 1; continue; }
+      if ((counts[weekStart(weekStart(sessions[0].endedAt) + i * WEEK + DAY * 3)] || 0) >= MIN_WEEK) week++;
+    }
+    return { block: block, week: week, light: week === BLOCK_WEEKS };
   }
 
   function weekCounts(sessions){
@@ -418,14 +424,17 @@ var Rules = (function(){
     return null;
   }
 
-  // Twee sessies op rij minder reps per set op hetzelfde gewicht: stel een stap lichter voor.
-  function fatigue(sessions, ex, kg, deload){
+  // Twee keer op rij minder reps op hetzelfde gewicht én samen minstens 2 reps per set kwijt: stel een stap
+  // lichter voor. Vergelijkt alleen dezelfde dag, want de plaats in de workout bepaalt mee hoe fris je bent.
+  function fatigue(sessions, ex, kg, deload, dayIndex){
     if (deload || !kg || !parseRange(ex.reps)) return null;
     var lo = prevStep(kg); if (lo === null) return null;
-    var es = entriesFor(heavy(sessions), ex.id).slice(0, 3);
+    var same = heavy(sessions).filter(function(s){ return dayIndex == null || s.dayIndex === dayIndex; });
+    var es = entriesFor(same, ex.id).slice(0, 3);
     if (es.length < 3 || !es.every(function(e){ return topKg(e) === kg && doneSets(e).length; })) return null;
-    var avg = function(e){ return totalReps(e) / doneSets(e).length; };
-    if (avg(es[0]) < avg(es[1]) && avg(es[1]) < avg(es[2])) return { from: kg, to: lo, reason: 'Twee sessies op rij minder reps op ' + String(kg).replace('.', ',') + ' kg.' };
+    var n = Math.min.apply(null, es.map(function(e){ return doneSets(e).length; }));
+    var avg = es.map(function(e){ return totalReps({ sets: doneSets(e).slice(0, n) }) / n; });
+    if (avg[0] < avg[1] && avg[1] < avg[2] && avg[2] - avg[0] >= FATIGUE_DROP) return { from: kg, to: lo, reason: 'Twee keer op rij duidelijk minder reps op ' + String(kg).replace('.', ',') + ' kg.' };
     return null;
   }
 
@@ -444,6 +453,8 @@ var EX = {
   'chest-press':   { name:'Chest Press (vloer)', muscle:'Borst' },
   'incline-press': { name:'Incline DB Press', muscle:'Borst' },
   'db-flye':       { name:'DB Flye (vloer)', muscle:'Borst' },
+  'db-pushup':     { name:'Diepe Push-up (op dumbbells)', muscle:'Borst', tip:'Leg de dumbbells zo dat ze niet kunnen rollen. Zak tot je borst tussen je handen komt, zolang dat goed voelt in je schouders.' },
+  'feet-pushup':   { name:'Push-up (voeten verhoogd)', muscle:'Borst', tip:'Voeten op een stoel die tegen de muur staat. Hou je lichaam in één lijn.' },
   'ohp':           { name:'Overhead Press', muscle:'Schouders' },
   'arnold-press':  { name:'Arnold Press', muscle:'Schouders' },
   'lateral-raise': { name:'Lateral Raise', muscle:'Schouders' },
@@ -458,13 +469,13 @@ var EX = {
   'bicep-curl':    { name:'Bicep Curl', muscle:'Armen', elbow:true },
   'hammer-curl':   { name:'Hammer Curl', muscle:'Armen', elbow:true },
   'conc-curl':     { name:'Concentration Curl', muscle:'Armen', elbow:true },
-  'goblet-squat':  { name:'Goblet Squat', muscle:'Benen' },
+  'goblet-squat':  { name:'Goblet Squat', muscle:'Benen', bodyload:true },
   'rdl':           { name:'Romanian Deadlift', muscle:'Benen' },
-  'bulgarian':     { name:'Bulgaarse Split Squat', muscle:'Benen' },
+  'bulgarian':     { name:'Bulgaarse Split Squat', muscle:'Benen', bodyload:true, tip:'Achterste voet op een stoel tegen de muur of op de zetel, niet op losse kussens.' },
   'hip-thrust':    { name:'Hip Thrust', muscle:'Benen' },
-  'lunge':         { name:'DB Lunge', muscle:'Benen' },
-  'calf-raise':    { name:'Calf Raise', muscle:'Benen' },
-  'calf-single':   { name:'Calf Raise op één been (trede)', muscle:'Benen' },
+  'lunge':         { name:'DB Lunge', muscle:'Benen', bodyload:true },
+  'calf-raise':    { name:'Calf Raise', muscle:'Benen', bodyload:true },
+  'calf-single':   { name:'Calf Raise op één been (trede)', muscle:'Benen', bodyload:true },
   'nordic':        { name:'Nordic Curl (alleen naar beneden)', muscle:'Benen' },
   'plank':         { name:'Plank', muscle:'Core', timed:true },
   'dead-bug':      { name:'Dead Bug', muscle:'Core' },
@@ -473,9 +484,9 @@ var EX = {
 // Wisselen tijdens een workout: elleboogvriendelijke alternatieven eerst.
 var ALT = {
   'bicep-curl':['hammer-curl','conc-curl'], 'hammer-curl':['conc-curl','bicep-curl'], 'conc-curl':['hammer-curl'],
-  'kickback':['close-press','diamond-pushup'], 'tricep-dip':['close-press','diamond-pushup'], 'diamond-pushup':['close-press'],
+  'kickback':['close-press','diamond-pushup'], 'tricep-dip':['close-press','diamond-pushup'], 'diamond-pushup':['close-press'], 'close-press':['kickback','diamond-pushup'],
   'ohp':['arnold-press','lateral-raise'], 'arnold-press':['ohp','lateral-raise'], 'lateral-raise':['ohp'],
-  'chest-press':['incline-press'], 'incline-press':['chest-press'], 'db-flye':['chest-press'],
+  'chest-press':['feet-pushup','db-pushup'], 'incline-press':['feet-pushup','chest-press'], 'db-flye':['db-pushup','chest-press'], 'db-pushup':['feet-pushup','db-flye'], 'feet-pushup':['db-pushup','chest-press'],
   'bent-row':['sa-row'], 'sa-row':['bent-row'], 'pullover':['sa-row'], 'reverse-fly':['lateral-raise'],
   'goblet-squat':['bulgarian','lunge'], 'rdl':['hip-thrust'], 'bulgarian':['lunge','goblet-squat'], 'lunge':['bulgarian'],
   'hip-thrust':['rdl'], 'calf-raise':['calf-single'], 'calf-single':['calf-raise'], 'nordic':['rdl'], 'plank':['dead-bug'], 'dead-bug':['plank'], 'russian-twist':['plank']
@@ -485,34 +496,33 @@ function muscleVar(m){ return m ? 'var(--c-' + m.toLowerCase() + ')' : 'var(--te
 var DEFAULT_PLAN = [
   { id:'push-a', name:'Push A', title:'Borst & Triceps', exercises:[
     {id:'chest-press', sets:4, reps:'6-10', kg:12, rest:90},
-    {id:'incline-press', sets:3, reps:'6-10', kg:9.5, rest:90},
+    {id:'feet-pushup', sets:3, reps:'max', kg:0, rest:90}, // geen bankje: vervangt incline press
     {id:'db-flye', sets:3, reps:'10-12', kg:9.5, rest:60},
     {id:'ohp', sets:3, reps:'6-10', kg:12, rest:90},
-    {id:'lateral-raise', sets:3, reps:'12-15', kg:7, rest:60},
+    {id:'lateral-raise', sets:4, reps:'12-15', kg:7, rest:60},
     {id:'kickback', sets:3, reps:'10-12', kg:7, rest:60}
   ]},
   { id:'pull-a', name:'Pull A', title:'Rug & Biceps', exercises:[
     {id:'bent-row', sets:4, reps:'6-10', kg:12, rest:90},
     {id:'sa-row', sets:3, reps:'6-10', kg:12, rest:90},
     {id:'pullover', sets:3, reps:'10-12', kg:9.5, rest:60},
-    {id:'reverse-fly', sets:3, reps:'10-12', kg:9.5, rest:60},
-    {id:'bicep-curl', sets:3, reps:'10-12', kg:9.5, rest:60, ss:'hammer-curl'},
-    {id:'hammer-curl', sets:3, reps:'10-12', kg:9.5, rest:90}
+    {id:'reverse-fly', sets:3, reps:'10-12', kg:9.5, rest:60, ss:'bicep-curl'}, // geen twee curls na elkaar zonder rust (ellebogen)
+    {id:'bicep-curl', sets:3, reps:'10-12', kg:9.5, rest:90},
+    {id:'hammer-curl', sets:3, reps:'10-12', kg:9.5, rest:60}
   ]},
   // Louis loopt: benen kort en gericht op kracht en blessurepreventie (nov 2026). Niet de dag voor een zware loop.
   { id:'legs', name:'Benen', title:'Kracht voor lopers', exercises:[
     {id:'rdl', sets:3, reps:'8-12', kg:12, rest:90},
-    {id:'bulgarian', sets:3, reps:'8/been', kg:4.5, rest:90},
+    {id:'bulgarian', sets:3, reps:'8-12/been', kg:4.5, rest:90},
     {id:'nordic', sets:3, reps:'4-8', kg:0, rest:120},
     {id:'calf-single', sets:3, reps:'12-15', kg:0, rest:45}
   ]},
   { id:'push-b', name:'Push B', title:'Borst & Schouders', exercises:[
     {id:'chest-press', sets:4, reps:'6-10', kg:12, rest:90},
-    {id:'db-flye', sets:3, reps:'10-12', kg:9.5, rest:60},
-    {id:'incline-press', sets:3, reps:'6-10', kg:9.5, rest:90},
-    {id:'lateral-raise', sets:4, reps:'10-12', kg:7, rest:60},
+    {id:'db-pushup', sets:3, reps:'max', kg:0, rest:90},
+    {id:'lateral-raise', sets:5, reps:'10-12', kg:7, rest:60},
     {id:'arnold-press', sets:3, reps:'6-10', kg:9.5, rest:90},
-    {id:'tricep-dip', sets:3, reps:'max', kg:0, rest:60}
+    {id:'close-press', sets:3, reps:'8-12', kg:9.5, rest:90}
   ]},
   { id:'pull-b', name:'Pull B', title:'Biceps & Upper Back', exercises:[
     {id:'sa-row', sets:4, reps:'6-10', kg:12, rest:90},
@@ -526,14 +536,15 @@ var DEFAULT_PLAN = [
 ];
 // Startwaarden voor oefeningen die niet in het standaardschema staan (wisselen of toevoegen).
 var EXTRA_DEFAULTS = {
-  'diamond-pushup':{ reps:'max', kg:0, rest:60 }, 'conc-curl':{ reps:'10-12', kg:7, rest:60 }, 'close-press':{ reps:'8-12', kg:9.5, rest:90 },
+  'incline-press':{ reps:'6-10', kg:9.5, rest:90 },
+  'diamond-pushup':{ reps:'max', kg:0, rest:60 }, 'conc-curl':{ reps:'10-12', kg:7, rest:60 }, 'tricep-dip':{ reps:'max', kg:0, rest:60 },
   'goblet-squat':{ reps:'8-12', kg:12, rest:90 }, 'hip-thrust':{ reps:'8-12', kg:12, rest:90 }, 'lunge':{ reps:'8-12', kg:7, rest:90 },
   'calf-raise':{ reps:'12-15', kg:9.5, rest:60 }
 };
 var PLAN = DEFAULT_PLAN;
 var REP_OPTIONS = ['4-8','6-10','8-12','10-12','12-15','15-20','20','max'];
 var ELBOW_TIP = 'Ellebogen: 3 seconden naar beneden, onderaan niet volledig strekken, geen swing.';
-var VERSION = '2.4.0';
+var VERSION = '2.5.0';
 
 /* ============ OPSLAG: één state-object, één migrate() voor laden en import ============ */
 var STORE_KEY = 'workout_v2';
@@ -830,7 +841,7 @@ var actions = {
   planBack: function(){ if (ui.view === 'planAdd') ui.view = 'planDay'; else if (ui.view === 'planDay') ui.view = 'plan'; else { ui.view = 'tabs'; ui.tab = 'settings'; } render(); },
   planSets: function(slot, d){ planEdit(function(day){ var x = day.exercises[+slot]; x.sets = Math.min(10, Math.max(1, x.sets + (+d))); }); },
   planRest: function(slot, d){ planEdit(function(day){ var x = day.exercises[+slot]; x.rest = Math.min(240, Math.max(15, x.rest + (+d))); }); },
-  planReps: function(slot){ planEdit(function(day){ var x = day.exercises[+slot]; var i = REP_OPTIONS.indexOf(x.reps); x.reps = REP_OPTIONS[(i + 1) % REP_OPTIONS.length]; }); },
+  planReps: function(slot){ planEdit(function(day){ var x = day.exercises[+slot]; var leg = /\/been$/.test(x.reps), i = REP_OPTIONS.indexOf(x.reps.replace('/been', '')); x.reps = REP_OPTIONS[(i + 1) % REP_OPTIONS.length] + (leg ? '/been' : ''); }); },
   planMove: function(slot, d){ planEdit(function(day){ var i = +slot, j = i + (+d); if (j < 0 || j >= day.exercises.length) return; var t = day.exercises[i]; day.exercises[i] = day.exercises[j]; day.exercises[j] = t; }); },
   planRemove: function(slot){
     var day = PLAN[ui.planDay];
@@ -1032,7 +1043,7 @@ function viewToday(){
     return '<div class="item" style="padding:8px 0"><span class="grow">' + esc(ex.name) + (ex.elbow ? ' <span class="tag">elleboog</span>' : '') + '</span><span class="small muted" style="white-space:nowrap">' + ex.sets + ' × ' + esc(ex.reps) + '</span><span class="num" style="min-width:52px;text-align:right">' + (ex.kg ? fmtKg(ex.kg) + ' kg' : 'lichaam') + '</span></div>';
   }).join('')) + '</section>';
 
-  h += '<section class="card stack" style="gap:10px"><div class="between"><h2 class="h2">Blok ' + blk.block + ' · week ' + blk.week + ' van 6</h2><span class="small muted">week 6 = lichter</span></div>';
+  h += '<section class="card stack" style="gap:10px"><div class="between"><h2 class="h2">Blok ' + blk.block + ' · week ' + blk.week + ' van 6</h2><span class="small muted">na 5 weken 1 lichtere</span></div>';
   h += '<div class="seg6">'; for (var w = 1; w <= 6; w++) h += '<span class="' + (w < blk.week ? 'past' : w === blk.week ? 'now' : '') + (w === 6 ? ' light' : '') + '"></span>'; h += '</div>';
   if (blk.light) h += '<div class="small" style="color:var(--accent)">Lichte week: één set minder per oefening, geen gewichtsverhoging.</div>';
   h += '<div class="between"><span>Deze week <span class="num" style="font-size:18px">' + st.thisWeek + ' / 5</span></span><span class="small muted">min. 3 · vrije weken: ' + st.free + '</span></div></section>';
@@ -1061,9 +1072,11 @@ function viewWorkout(){
   ensureDraft();
   var prev = idx === null ? null : Rules.lastRepsFor(S.sessions, ex.id, idx, ex.kg);
   var known = prev === null && Rules.entriesFor(S.sessions, ex.id).length > 0;
-  var norm = exInfo(ex.id), goal = ex.kg && !d.light ? Rules.stepReps(ex.kg, norm.reps) : null;
+  var norm = exInfo(ex.id), goal = ex.kg && !d.light ? Rules.stepReps(ex.kg, norm.reps, norm.bodyload) : null;
+  // Doel: iets meer dan vorige keer, tot je genoeg reps hebt om zwaarder te gaan. Niet in de lichte week.
+  var aim = prev === null || d.light ? null : goal ? Math.max(prev, Math.min(prev + 1, goal)) : prev + step();
   var sug = Rules.suggestion(S.sessions, norm, ex.kg, d.light);
-  var tired = sug ? null : Rules.fatigue(S.sessions, ex, ex.kg, d.light);
+  var tired = sug ? null : Rules.fatigue(S.sessions, ex, ex.kg, d.light, d.index);
   var mins = Math.floor((Date.now() - S.active.startedAt) / 60000);
   var anyDone = e.sets.some(function(s){ return s && s.done; });
   var complete = idx === null && Rules.isComplete(S.active, d), nextOpen = idx === null && !complete ? firstOpenEx(d, S.active.exIdx) : null;
@@ -1083,7 +1096,7 @@ function viewWorkout(){
   if (tired) h += '<button class="suggest" style="margin-top:12px;background:var(--card2);color:var(--text);border:1px solid var(--warn)" data-act="applySuggest" data-arg="' + esc(ex.id) + '" data-arg2="' + tired.to + '"><div class="eyebrow" style="color:var(--warn)">Even een stap terug?</div><div class="num" style="font-size:24px">' + fmtKg(tired.from) + ' → ' + fmtKg(tired.to) + ' kg · tik om toe te passen</div><div class="small muted">' + esc(tired.reason) + ' Lichter en goed uitgevoerd brengt je sneller terug.</div></button>';
   h += '<div class="spacer"></div>';
   if (idx !== null) {
-    h += '<div class="counter"><button class="pm" data-act="minus" aria-label="' + (ex.timed ? '5 seconden minder' : 'Rep minder') + '">−</button><div class="val"><b class="' + (ui.touched ? '' : 'ghost') + '">' + ui.draftReps + '</b><span class="eyebrow">' + (ex.timed ? 'Seconden' : 'Reps') + ' · ' + (prev != null ? 'vorig ' + prev : known ? (ex.kg ? 'nieuw gewicht' : 'nieuwe set') : 'eerste keer') + '</span></div><button class="pm" data-act="plus" aria-label="' + (ex.timed ? '5 seconden meer' : 'Rep meer') + '">+</button></div>';
+    h += '<div class="counter"><button class="pm" data-act="minus" aria-label="' + (ex.timed ? '5 seconden minder' : 'Rep minder') + '">−</button><div class="val"><b class="' + (ui.touched ? '' : 'ghost') + '">' + ui.draftReps + '</b>' + (aim ? '<span class="eyebrow acc">Doel ' + aim + (ex.timed ? ' sec' : ' reps') + '</span><span class="small muted">vorig ' + prev + '</span>' : '<span class="eyebrow">' + (ex.timed ? 'Seconden' : 'Reps') + ' · ' + (prev != null ? 'vorig ' + prev : known ? (ex.kg ? 'nieuw gewicht' : 'nieuwe set') : 'eerste keer') + '</span>') + '</div><button class="pm" data-act="plus" aria-label="' + (ex.timed ? '5 seconden meer' : 'Rep meer') + '">+</button></div>';
     if (ex.kg) {
       var lo = Rules.prevStep(ex.kg), hi = Rules.nextStep(ex.kg);
       h += '<div class="ladder">' + (lo !== null ? '<button data-act="kg" data-arg="' + lo + '" aria-label="Lichter: ' + fmtKg(lo) + ' kg">' + fmtKg(lo) + '</button>' : '') + '<button class="on" aria-pressed="true">' + fmtKg(ex.kg) + ' KG</button>' + (hi !== null ? '<button data-act="kg" data-arg="' + hi + '" aria-label="Zwaarder: ' + fmtKg(hi) + ' kg">' + fmtKg(hi) + '</button>' : '') + '</div>';
@@ -1093,6 +1106,8 @@ function viewWorkout(){
   }
   var wu = Rules.warmup(d, S.active.exIdx);
   if (wu && idx === 0) h += '<div class="tip" style="margin-top:14px"><span><b>Eerst opwarmen:</b> 1 × ' + wu.reps + ' op ' + fmtKg(wu.kg) + ' kg. Telt niet mee.</span></div>';
+  var tip = (EX[ex.id] || {}).tip;
+  if (tip && idx === 0) h += '<div class="tip" style="margin-top:14px"><span>' + esc(tip) + '</span></div>';
   if (ex.elbow) h += '<div class="tip" style="margin-top:14px"><span>' + esc(ELBOW_TIP) + '</span></div>';
   h += '<div class="spacer"></div>';
   h += '<div class="stack" style="margin-top:14px">';
@@ -1303,7 +1318,7 @@ function viewProgress(){
   if (rt) {
     var pct = Math.min(100, rt.have / rt.need * 100);
     h += '<section class="card stack" style="gap:8px"><div class="between"><h2 class="h2">Naar ' + fmtKg(rt.to) + ' kg</h2><span class="num" style="font-size:18px">' + rt.have + ' / ' + rt.need + ' reps</span></div><div class="bars" style="grid-template-columns:1fr"><div class="track" style="height:12px"><i class="ok" style="width:' + pct + '%"></i></div></div>';
-    h += '<div class="small muted">' + (info.elbow ? 'Elleboogregel: haal ' + rt.goal + ' reps op alle sets, twee sessies op rij.' : 'Haal ' + rt.goal + ' reps op alle sets en de app stelt het volgende gewicht voor.') + ' De stap is ' + Math.round((rt.to / kg - 1) * 100) + '%, daarom bouw je eerst reps op.' + '</div></section>';
+    h += '<div class="small muted">' + (info.elbow ? 'Elleboogregel: haal ' + rt.goal + ' reps op alle sets, twee sessies op rij.' : 'Haal ' + rt.goal + ' reps op alle sets en de app stelt het volgende gewicht voor.') + (info.bodyload ? '' : ' De stap is ' + Math.round((rt.to / kg - 1) * 100) + '%, daarom bouw je eerst reps op.') + '</div></section>';
   }
   if (!body) h += '<section class="card"><h2 class="h2" style="margin-bottom:8px">Gewichtsladder</h2><div class="ladder" style="justify-content:flex-start">' + Rules.LADDER.map(function(x){
     return '<span class="num" style="height:36px;padding:0 10px;border-radius:999px;display:inline-flex;align-items:center;' + (Math.abs(x - kg) < .01 ? 'background:var(--accent);color:var(--accent-ink)' : x < kg ? 'background:var(--card3)' : 'border:1px dashed #3A4260;color:var(--muted)') + '">' + fmtKg(x) + '</span>';
